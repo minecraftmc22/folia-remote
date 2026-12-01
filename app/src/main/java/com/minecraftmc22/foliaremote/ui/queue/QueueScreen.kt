@@ -93,7 +93,11 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
             when {
                 queue == null -> Hint("正在读取队列…")
                 rows.isEmpty() -> Hint(
-                    if (queue?.queueKind == "stage") "电脑端在用外部播放器，队列读不到" else "队列是空的",
+                    when (queue?.queueKind) {
+                        "stage" -> "电脑端在用外部播放器，队列读不到"
+                        "unavailable" -> "电脑端模组版本较旧（需要 1.6.1+），读不到播放列表"
+                        else -> "队列是空的"
+                    },
                 )
                 else -> LazyColumn(
                     state = listState,
