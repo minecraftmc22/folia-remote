@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil.imageLoader
 import coil.request.ImageRequest
+import com.minecraftmc22.foliaremote.data.discovery.DiscoveredComputer
+import com.minecraftmc22.foliaremote.data.discovery.LanDiscovery
 import com.minecraftmc22.foliaremote.data.local.AppSettings
 import com.minecraftmc22.foliaremote.data.local.ServerEntry
 import com.minecraftmc22.foliaremote.data.local.SettingsStore
@@ -167,6 +169,15 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------------ 电脑管理
+
+    /**
+     * 局域网自动发现：给配对页的「局域网」标签用。
+     *
+     * 这里不缓存结果——每次进这一页都重新搜一遍：电脑可能刚换了端口、或者刚关掉服务，
+     * 拿旧列表去点只会得到一次连接失败。
+     */
+    suspend fun discoverLan(timeoutMs: Long = 2500): List<DiscoveredComputer> =
+        withContext(Dispatchers.IO) { LanDiscovery.scan(timeoutMs) }
 
     /**
      * 配对一台新电脑：校验 code → 拿 token → 存进列表 → 切过去并连接。
