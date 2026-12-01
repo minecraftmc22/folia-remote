@@ -1,12 +1,16 @@
 # Folia 遥控（Android）
 
-用安卓手机遥控电脑上的 [Folia](https://github.com/zaixiaxingzhang/folia-major) 音乐播放器。需要配合 `Just-Enough-Setting` 模组 v1.4+ 使用。
+用安卓手机遥控电脑上的 [Folia](https://github.com/zaixiaxingzhang/folia-major) 音乐播放器。需要配合 [`Just-Enough-Setting`](https://github.com/minecraftmc22/Just-Enough-Setting) 模组 **v1.5.0+**（电脑端面板里的整页叫「JES」）。
 
 ## 功能
 
 - 扫码（`fmp://host:port/code`）或手动输入 `IP:端口 + 配对码` 配对电脑端
 - 手机端控制 播放/暂停/下一首/上一首/跳转进度
 - 显示 封面 + 歌曲名 + 歌手 + 专辑 + 播放时长 + 逐词高亮歌词
+- 竖屏一列、**横屏左右两栏**（封面在左，信息与控制都在右，矮屏可滚动）
+- **多台电脑**：配对过的电脑都留在列表里，随时切换；取消配对是双向的（电脑端的设备表里也会消失）
+- **手机端改电脑的 SMTC 配置**：三个开关、歌词延迟、五个目标的片段顺序与增删、连接符/自定义文本/进度模板
+- 设置页 + 关于页（版本与 GitHub 地址）
 - 系统媒体通知（下拉栏 / 锁屏）也能控制播放，用 `MediaSessionCompat`
 - App 内 Liquid Glass 风格界面（[Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)）；Android 13+ 完整折射，老设备自动降级为半透明
 
@@ -24,7 +28,7 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 
 ## 常见问题
 
-- **扫码没反应 / 扫出来配不上**：模组必须是 **v1.4.1+**。旧版的二维码生成器把格式信息（format info）的位序写反了，矩阵结构看着正常，但所有解码器都判它无效——手机自然扫不出来。配对码只有 90 秒，过期后电脑端会自动换一张新码。
+- **扫码没反应 / 扫出来配不上**：模组必须是 **v1.4.1+**（想要手机改配置要 v1.5.0+）。旧版的二维码生成器把格式信息（format info）的位序写反了，矩阵结构看着正常，但所有解码器都判它无效——手机自然扫不出来。配对码只有 90 秒，过期后电脑端会自动换一张新码。
 - **一直显示「未在播放」**：App **v1.0.1+** 已修复。旧版把电脑端每秒推送的进度包（`kind=position`，只带进度和播放状态）当成全量状态，于是每秒都会把歌曲、封面、歌词清空一次。现在进度包只更新进度，歌曲信息由 `kind=state` 维护。
 - **连不上电脑**：电脑上可能有多张网卡，主地址不一定是真实局域网。电脑端面板会列出「其他网卡地址」，用手动输入换一个即可（Hyper-V / VMware / Tailscale 这类虚拟网卡手机连不上）。
 - **歌词是空的**：确认电脑端 Folia 里这首歌本身有歌词；逐词高亮需要歌词带词时间戳。
@@ -38,8 +42,16 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 - 歌词：`state` 里带 `lyrics[]`，每行有 `fullText`（整行原文）与 `words[]`（逐词时间戳）
 - 控制：`{type: toggle|play|pause|next|previous|seek|setVolume}` 经 WS（或 `POST /api/command`）
 - 封面：`GET /api/cover?token=&url=` 由电脑端代理
+- 配置：`GET /api/settings` 读当前 SMTC 编排与选项，`POST /api/settings {layout?, options?}` 提交补丁（由电脑端校验落盘后回推 `kind=config`）
+- 撤销：电脑端撤销设备时先发 `{kind:"revoked",reason:"revoked-by-host"}` 再断开；手机据此清本地配对。手机主动删电脑走 `POST /api/unpair`
 
 仅在同一局域网内工作，服务默认关闭、配对码一次有效、token 鉴权。
+
+## 版本
+
+- **1.1.0**：横屏布局、多电脑配对与切换、设置页、手机端 SMTC 编排、关于页；修掉连接层「旧 socket 收尾回调打翻新连接」。
+- **1.0.1**：修扫码配不上（二维码格式信息位序）与「状态每秒被清空」（进度包当全量状态解析）。
+- **1.0.0**：首个可用版本。
 
 ## 许可证
 
