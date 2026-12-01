@@ -1,0 +1,237 @@
+package com.minecraftmc22.foliaremote.session
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
+import androidx.core.app.NotificationCompat
+import androidx.media.app.NotificationCompat.MediaStyle
+import com.minecraftmc22.foliaremote.MainActivity
+import com.minecraftmc22.foliaremote.R
+
+/**
+ * 前台服务 + MediaSessionCompat：把电脑端的播放状态映射成系统媒体会话，
+ * 让下拉通知栏 / 锁屏 / 蓝牙耳机按键都能控制播放（命令经 commandHandler 转给 ViewModel）。
+ *
+ * 这是遥控不是本地播放器：没有真正的音频流，playing 时 playbackSpeed=1 让系统进度条自己走，
+ * position 由电脑端状态回推时校正。
+ */
+class RemoteMediaSessionService : Service() {
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannel()
+        if (session == null) {
+            session = MediaSessionCompat(this, TAG).apply {
+                setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS)
+                setCallback(object : MediaSessionCompat.Callback() {
+                    override fun onPlay() = dispatch("play")
+                    override fun onPause() = dispatch("pause")
+                    override fun onStop() = dispatch("pause")
+                    override fun onSkipToNext() = dispatch("next")
+                    override fun onSkipToPrevious() = dispatch("previous")
+                    override fun onSeekTo(pos: Long) = dispatch("seek", pos / 1000.0)
+                })
+                setSessionActivity(sessionActivity())
+                isActive = true
+            }
+        }
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification())
+        } catch (e: Exception) {
+            Log.w("RemoteMediaService", "startForeground failed (notification permission?)", e)
+            stopSelf()
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID, getString(R.string.channel_remote_name), NotificationManager.IMPORTANCE_LOW,
+            ).apply { description = getString(R.string.channel_remote_desc) }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    private fun sessionActivity(): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(this, 0, intent, immutableFlag())
+    }
+
+    private fun immutableFlag(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    } else PendingIntent.FLAG_UPDATE_CURRENT
+
+    private fun buildNotification(): Notification {
+        val style = MediaStyle()
+            .setMediaSession(session?.sessionToken)
+            .setShowActionsInCompactView(0, 1, 2) // prev / toggle / next
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_remote)
+            .setContentTitle(metaTitle ?: getString(R.string.notification_title))
+            .setContentText(metaSubtitle ?: getString(R.string.notification_connecting))
+            .setLargeIcon(metaCover)
+            .setContentIntent(sessionActivity())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setStyle(style)
+            .addAction(R.drawable.ic_skip_previous, "上一首", actionIntent("previous"))
+            .addAction(if (metaPlaying) R.drawable.ic_pause else R.drawable.ic_play, "播放/暂停", actionIntent("toggle"))
+            .addAction(R.drawable.ic_skip_next, "下一首", actionIntent("next"))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        return builder.build()
+    }
+
+    private fun actionIntent(type: String): PendingIntent {
+        val intent = Intent(this, MediaActionReceiver::class.java).apply {
+            action = ACTION_MEDIA
+            putExtra(EXTRA_COMMAND, type)
+        }
+        return PendingIntent.getBroadcast(this, type.hashCode(), intent, immutableFlag())
+    }
+
+    override fun onDestroy() {
+        session?.isActive = false
+        session?.release()
+        session = null
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "FoliaRemoteMedia"
+        const val CHANNEL_ID = "folia_remote_control"
+        const val NOTIFICATION_ID = 1001
+        const val ACTION_MEDIA = "com.minecraftmc22.foliaremote.MEDIA"
+        const val EXTRA_COMMAND = "command"
+
+        @Volatile private var session: MediaSessionCompat? = null
+        @Volatile private var metaTitle: String? = null
+        @Volatile private var metaSubtitle: String? = null
+        @Volatile private var metaCover: Bitmap? = null
+        @Volatile private var metaPlaying: Boolean = false
+
+        /** ViewModel 注入的命令回调（进程内桥）：type -> (seconds)。 */
+        @Volatile var commandHandler: ((type: String, value: Double?) -> Unit)? = null
+
+        private fun dispatch(type: String, value: Double? = null) {
+            commandHandler?.invoke(type, value)
+        }
+
+        fun start(context: Context) {
+            val intent = Intent(context, RemoteMediaSessionService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+            else context.startService(intent)
+        }
+
+        /** 更新媒体元数据与播放状态；同时刷新常驻通知。 */
+        fun update(
+            context: Context,
+            title: String,
+            artist: String,
+            album: String,
+            cover: Bitmap?,
+            playing: Boolean,
+            positionSec: Double,
+            durationSec: Double,
+        ) {
+            metaTitle = title.ifBlank { null }
+            metaSubtitle = listOf(artist, album).filter { it.isNotBlank() }.joinToString(" — ").ifBlank { null }
+            metaCover = cover
+            val changedPlayState = metaPlaying != playing
+            metaPlaying = playing
+
+            val mediaSession = session
+            if (mediaSession != null) {
+                val metadata = MediaMetadataCompat.Builder()
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, album)
+                    .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, (durationSec * 1000).toLong())
+                    .apply { if (cover != null) putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, cover) }
+                    .build()
+                mediaSession.setMetadata(metadata)
+
+                val state = PlaybackStateCompat.Builder()
+                    .setActions(
+                        PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
+                            PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or PlaybackStateCompat.ACTION_SEEK_TO
+                    )
+                    .setState(
+                        if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
+                        (positionSec * 1000).toLong(),
+                        if (playing) 1f else 0f,
+                    )
+                    .build()
+                mediaSession.setPlaybackState(state)
+            }
+
+            // 通知里的播放/暂停图标变化时才重建，避免每次 tick 都刷新通知。
+            if (changedPlayState) {
+                val manager = context.getSystemService(NotificationManager::class.java)
+                manager.notify(NOTIFICATION_ID, buildNotificationStatic(context))
+            }
+        }
+
+        /** 供 BroadcastReceiver 触发命令。 */
+        fun handleBroadcast(type: String) = dispatch(type)
+
+        private fun buildNotificationStatic(context: Context): Notification {
+            // 复用 service 的私有构建逻辑：通过反射不优雅，这里直接重建一个等价通知。
+            val style = MediaStyle()
+                .setMediaSession(session?.sessionToken)
+                .setShowActionsInCompactView(0, 1, 2)
+            val pi = PendingIntent.getActivity(
+                context, 0,
+                Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP },
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                } else PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_remote)
+                .setContentTitle(metaTitle ?: context.getString(R.string.notification_title))
+                .setContentText(metaSubtitle ?: context.getString(R.string.notification_connecting))
+                .setLargeIcon(metaCover)
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setStyle(style)
+                .addAction(R.drawable.ic_skip_previous, "上一首", broadcastPI(context, "previous"))
+                .addAction(if (metaPlaying) R.drawable.ic_pause else R.drawable.ic_play, "播放/暂停", broadcastPI(context, "toggle"))
+                .addAction(R.drawable.ic_skip_next, "下一首", broadcastPI(context, "next"))
+            return builder.build()
+        }
+
+        private fun broadcastPI(context: Context, type: String): PendingIntent {
+            val intent = Intent(context, MediaActionReceiver::class.java).apply {
+                action = ACTION_MEDIA
+                putExtra(EXTRA_COMMAND, type)
+            }
+            return PendingIntent.getBroadcast(
+                context, type.hashCode(), intent,
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                } else PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+    }
+}

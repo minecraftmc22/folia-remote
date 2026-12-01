@@ -1,0 +1,230 @@
+package com.minecraftmc22.foliaremote.data.remote
+
+import android.util.Log
+import com.minecraftmc22.foliaremote.data.protocol.CommandMessage
+import com.minecraftmc22.foliaremote.data.protocol.PairResponse
+import com.minecraftmc22.foliaremote.data.protocol.RemoteJson
+import com.minecraftmc22.foliaremote.data.protocol.StateMessage
+import com.minecraftmc22.foliaremote.data.protocol.encodeCommand
+import com.minecraftmc22.foliaremote.data.protocol.parseStateMessage
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+
+/** 连接状态。 */
+sealed interface ConnectionState {
+    data object Disconnected : ConnectionState
+    data object Connecting : ConnectionState
+    data class Connected(val host: String, val port: Int) : ConnectionState
+    data class Error(val message: String) : ConnectionState
+}
+
+/**
+ * 手机侧遥控仓库：负责配对请求、WebSocket 长连接、命令发送与断线重连。
+ * 收到的状态经 onState 回调交给 ViewModel；不在这里保存 UI 状态。
+ */
+class RemoteRepository(
+    private val scope: CoroutineScope,
+    private val onState: (StateMessage) -> Unit,
+    private val onConnection: (ConnectionState) -> Unit,
+) {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .pingInterval(10, TimeUnit.SECONDS)
+        .build()
+
+    private var webSocket: WebSocket? = null
+    private var reconnectJob: Job? = null
+    private var host = ""
+    private var port = 0
+    private var token = ""
+    private var deviceName = "Folia 遥控"
+    private var manualStop = false
+    private var backoffMs = 1000L
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError
+
+    fun configure(host: String, port: Int, token: String, deviceName: String) {
+        this.host = host
+        this.port = port
+        this.token = token
+        this.deviceName = deviceName
+    }
+
+    /** 带 token 的 URL，WebSocket 走 /ws?token=。 */
+    private val baseUrl: String get() = "http://$host:$port"
+
+    private fun wsUrl(): String = "$baseUrl/ws?token=$token"
+
+    /** 第一步配对：POST /api/pair {code, deviceName} → token。 */
+    suspend fun pair(host: String, port: Int, code: String, deviceName: String): PairResponse = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("code", code)
+            put("deviceName", deviceName)
+        }.toString().toRequestBody("application/json".toMediaType())
+        val request = Request.Builder()
+            .url("http://$host:$port/api/pair")
+            .post(body)
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                val json = RemoteJson.decodeFromString<PairResponse>(text)
+                if (json.ok && json.token != null) {
+                    this@RemoteRepository.host = host
+                    this@RemoteRepository.port = port
+                    this@RemoteRepository.token = json.token!!
+                    this@RemoteRepository.deviceName = deviceName
+                    json
+                } else {
+                    json.copy(error = json.error ?: "pair-failed")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "pair failed", e)
+            PairResponse(ok = false, error = e.message ?: "network-error")
+        }
+    }
+
+    /** 检查服务是否在线（不需要 token）。 */
+    suspend fun health(host: String, port: Int): Boolean = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url("http://$host:$port/api/health").build()
+        try {
+            client.newCall(request).execute().use { it.isSuccessful }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** 建立 WebSocket 连接；断开后由回调触发指数退避重连，直到 disconnect。 */
+    fun connect() {
+        manualStop = false
+        reconnectJob?.cancel()
+        if (token.isBlank() || host.isBlank()) {
+            onConnection(ConnectionState.Error("未配对"))
+            return
+        }
+        backoffMs = 1000L
+        openOnce()
+    }
+
+    /** 断线后安排一次重连。 */
+    private fun scheduleReconnect() {
+        if (manualStop) return
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            val delayMs = backoffMs + Random.nextLong(-backoffMs / 5, backoffMs / 5 + 1)
+            delay(delayMs.coerceAtLeast(200))
+            backoffMs = (backoffMs * 2).coerceAtMost(30_000)
+            if (!manualStop) {
+                onConnection(ConnectionState.Connecting)
+                openOnce()
+            }
+        }
+    }
+
+    /** 同步建连；断开/失败由回调安排重连。 */
+    private fun openOnce() {
+        val request = Request.Builder().url(wsUrl()).build()
+        val listener = object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, response: Response) {
+                backoffMs = 1000L
+                _lastError.value = null
+                onConnection(ConnectionState.Connected(host, port))
+                fetchSnapshot()
+            }
+            override fun onMessage(ws: WebSocket, text: String) {
+                parseStateMessage(text)?.let(onState)
+            }
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                Log.w(TAG, "ws failure", t)
+                if (!manualStop) {
+                    _lastError.value = t.message ?: "连接失败"
+                    onConnection(ConnectionState.Error(t.message ?: "连接失败"))
+                    scheduleReconnect()
+                }
+            }
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                if (!manualStop) {
+                    onConnection(ConnectionState.Disconnected)
+                    scheduleReconnect()
+                }
+            }
+        }
+        webSocket = client.newWebSocket(request, listener)
+    }
+
+    /** 主动拉一次全量快照（HTTP，用 token）。 */
+    fun fetchSnapshot() {
+        scope.launch(Dispatchers.IO) {
+            val request = Request.Builder().url("$baseUrl/api/snapshot?token=$token").build()
+            try {
+                client.newCall(request).execute().use { response ->
+                    val text = response.body?.string().orEmpty()
+                    parseStateMessage(text)?.let { onState(it) }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "snapshot fetch failed", e)
+            }
+        }
+    }
+
+    /** 发送控制命令。 */
+    fun sendCommand(command: CommandMessage) {
+        scope.launch(Dispatchers.IO) {
+            val ws = webSocket
+            if (ws != null) {
+                ws.send(encodeCommand(command))
+            } else {
+                // WS 不可用时退到 HTTP。
+                val body = RemoteJson.encodeToString(command).toRequestBody("application/json".toMediaType())
+                val request = Request.Builder()
+                    .url("$baseUrl/api/command?token=$token")
+                    .post(body)
+                    .build()
+                try {
+                    client.newCall(request).execute().use { }
+                } catch (e: Exception) {
+                    Log.w(TAG, "command http failed", e)
+                }
+            }
+        }
+    }
+
+    /** 封面代理 URL：让 Coil 通过本机服务器拿封面（避免跨域/本地图）。 */
+    fun coverUrl(remoteUrl: String?): String? = remoteUrl?.let {
+        "$baseUrl/api/cover?token=$token&url=${java.net.URLEncoder.encode(it, "UTF-8")}"
+    }
+
+    fun disconnect() {
+        manualStop = true
+        reconnectJob?.cancel()
+        reconnectJob = null
+        webSocket?.close(1000, "bye")
+        webSocket = null
+        onConnection(ConnectionState.Disconnected)
+    }
+
+    companion object {
+        private const val TAG = "RemoteRepository"
+    }
+}

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 音符 + 波形的简化图形 -->
+    <path
+        android:pathData="M42,38 L42,70 A9,9 0 1,1 36,62 L36,44 L66,37 L66,62 A9,9 0 1,1 60,54 L60,32 Z"
+        android:fillColor="#7C9CFF" />
+    <path
+        android:pathData="M74,44 L74,64 M80,48 L80,60"
+        android:strokeColor="#B8C7FF"
+        android:strokeWidth="3"
+        android:strokeLineCap="round" />
+</vector>
