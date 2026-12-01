@@ -31,10 +31,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.minecraftmc22.foliaremote.data.remote.ConnectionState
-import com.minecraftmc22.foliaremote.session.RemoteMediaSessionService
 import com.minecraftmc22.foliaremote.ui.lyrics.LyricsScreen
 import com.minecraftmc22.foliaremote.ui.pair.PairScreen
 import com.minecraftmc22.foliaremote.ui.player.PlayerScreen
+import com.minecraftmc22.foliaremote.ui.settings.AboutScreen
+import com.minecraftmc22.foliaremote.ui.settings.SettingsScreen
+import com.minecraftmc22.foliaremote.ui.settings.SmtcScreen
 import com.minecraftmc22.foliaremote.ui.theme.rememberPageBackdrop
 import com.minecraftmc22.foliaremote.vm.RemoteViewModel
 
@@ -64,67 +66,97 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 val vm: RemoteViewModel = viewModel()
                 val ui by vm.ui.collectAsStateWithLifecycle()
-                val isPaired by vm.isPaired.collectAsStateWithLifecycle()
+                val app by vm.app.collectAsStateWithLifecycle()
+                val notice by vm.notice.collectAsStateWithLifecycle()
                 val navController = rememberNavController()
                 val backdrop = rememberPageBackdrop()
                 val deepLink by deepLinkState
+                val isPaired = app.servers.isNotEmpty()
 
-                // 深链进来时自动配对。
+                // 深链进来时自动配对。注意不能直接解构 deepLink：它是 {@code by} 委托出来的
+                // 可空值，Kotlin 不会为它做智能转换，`val (a,b,c) = deepLink` 过不了编译。
                 LaunchedEffect(deepLink) {
-                    if (deepLink != null) {
-                        val (host, port, code) = deepLink
-                        val result = vm.pair(host, port, code, "Folia 遥控")
-                        deepLinkState.value = null
-                        if (result.isSuccess) {
-                            navController.navigate("player") { popUpTo("pair") { inclusive = true } }
-                        } else {
-                            Toast.makeText(this@MainActivity, "配对失败：${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
-                        }
+                    val pending = deepLink ?: return@LaunchedEffect
+                    val (host, port, code) = pending
+                    val result = vm.pair(host, port, code, "Folia 遥控")
+                    deepLinkState.value = null
+                    if (result.isSuccess) {
+                        navController.navigate("player") { popUpTo("pair") { inclusive = true } }
+                    } else {
+                        Toast.makeText(this@MainActivity, "配对失败：${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
                     }
                 }
 
                 // 已配对（含 App 重启后从 DataStore 恢复）时自动进播放页。
                 // isPaired 是异步读出来的，首帧可能还是 false，所以这里补一次跳转。
                 LaunchedEffect(isPaired) {
-                    if (isPaired && deepLink == null && navController.currentDestination?.route != "player") {
+                    val route = navController.currentDestination?.route
+                    if (isPaired && deepLink == null && route != "player") {
                         navController.navigate("player") { popUpTo("pair") { inclusive = true } }
                     }
                 }
 
-                // 深色底：玻璃效果在深底上更明显，白色文字也才可读。
-                Box(Modifier.fillMaxSize().background(Color(0xFF0B1220))) {
-                NavHost(navController = navController, startDestination = "pair") {
-                    composable("pair") {
-                        PairScreen(vm, onPaired = { navController.navigate("player") { popUpTo("pair") { inclusive = true } } })
-                    }
-                    composable("player") {
-                        PlayerScreen(
-                            vm = vm,
-                            backdrop = backdrop,
-                            state = ui,
-                            onOpenLyrics = { navController.navigate("lyrics") },
-                            onUnpair = {
-                                vm.disconnect()
-                                navController.navigate("pair") { popUpTo("player") { inclusive = true } }
-                            },
-                        )
-                    }
-                    composable("lyrics") {
-                        LyricsScreen(ui, backdrop, onBack = { navController.popBackStack() })
-                    }
+                // 被电脑端撤销配对、或配对失效：冒个 Toast 再说，界面已经自己回到配对页了。
+                LaunchedEffect(notice) {
+                    val message = notice?.text ?: return@LaunchedEffect
+                    Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                    vm.clearNotice()
                 }
 
-                // 连接错误提示（轻量，只在状态变化时）。
-                when (val conn = ui.connection) {
-                    is ConnectionState.Error -> {
-                        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopCenter) {
-                            Column(Modifier.background(Color(0x99B3261E)).padding(10.dp)) {
-                                Text("连接失败：${conn.message}", color = Color.White)
-                            }
+                // 深色底：玻璃效果在深底上更明显，白色文字也才可读。
+                Box(Modifier.fillMaxSize().background(Color(0xFF0B1220))) {
+                    NavHost(navController = navController, startDestination = "pair") {
+                        composable("pair") {
+                            PairScreen(
+                                vm,
+                                onPaired = { navController.navigate("player") { popUpTo("pair") { inclusive = true } } },
+                            )
+                        }
+                        composable("player") {
+                            PlayerScreen(
+                                vm = vm,
+                                backdrop = backdrop,
+                                state = ui,
+                                onOpenLyrics = { navController.navigate("lyrics") },
+                                onOpenSettings = { navController.navigate("settings") },
+                            )
+                        }
+                        composable("lyrics") {
+                            LyricsScreen(ui, backdrop, onBack = { navController.popBackStack() })
+                        }
+                        composable("settings") {
+                            SettingsScreen(
+                                vm = vm,
+                                onBack = { navController.popBackStack() },
+                                onAddPair = {
+                                    navController.navigate("pair") {
+                                        popUpTo("settings") { inclusive = true }
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onOpenSmtc = { navController.navigate("smtc") },
+                                onOpenAbout = { navController.navigate("about") },
+                            )
+                        }
+                        composable("smtc") {
+                            SmtcScreen(vm, onBack = { navController.popBackStack() })
+                        }
+                        composable("about") {
+                            AboutScreen(onBack = { navController.popBackStack() })
                         }
                     }
-                    else -> Unit
-                }
+
+                    // 连接错误提示（轻量，只在状态变化时）。
+                    when (val conn = ui.connection) {
+                        is ConnectionState.Error -> {
+                            Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopCenter) {
+                                Column(Modifier.background(Color(0x99B3261E)).padding(10.dp)) {
+                                    Text("连接失败：${conn.message}", color = Color.White)
+                                }
+                            }
+                        }
+                        else -> Unit
+                    }
                 } // Box
             }
         }

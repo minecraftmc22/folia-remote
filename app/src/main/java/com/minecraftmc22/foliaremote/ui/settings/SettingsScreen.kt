@@ -1,0 +1,268 @@
+package com.minecraftmc22.foliaremote.ui.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.minecraftmc22.foliaremote.data.local.ServerEntry
+import com.minecraftmc22.foliaremote.data.remote.ConnectionState
+import com.minecraftmc22.foliaremote.vm.RemoteViewModel
+import kotlinx.coroutines.launch
+
+/** 设置页统一的深色底 + 标题栏；设置类页面不需要玻璃效果，字读得清更重要。 */
+@Composable
+fun SettingsScaffold(
+    title: String,
+    subtitle: String? = null,
+    onBack: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(Color(0xFF0B1220), Color(0xFF0E1526))),
+        ),
+    ) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge)
+                    if (subtitle != null) {
+                        Text(
+                            subtitle,
+                            color = Color.White.copy(alpha = 0.55f),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                trailing?.invoke()
+            }
+            Spacer(Modifier.height(8.dp))
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { content() }
+        }
+    }
+}
+
+/** 设置页里那种一栏一栏的卡片。 */
+@Composable
+fun SettingsCard(content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(14.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) { content() }
+}
+
+@Composable
+fun SectionLabel(text: String) {
+    Text(
+        text,
+        color = Color.White.copy(alpha = 0.5f),
+        style = MaterialTheme.typography.labelMedium,
+        modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+    )
+}
+
+/**
+ * 设置主页：配对的电脑列表（切换 / 取消配对 / 添加）+ SMTC 设置与关于的入口。
+ *
+ * 多台电脑是这台手机自己的列表，切哪台就连哪台——电脑之间互不影响，也不需要它们互相同意。
+ */
+@Composable
+fun SettingsScreen(
+    vm: RemoteViewModel,
+    onBack: () -> Unit,
+    onAddPair: () -> Unit,
+    onOpenSmtc: () -> Unit,
+    onOpenAbout: () -> Unit,
+) {
+    val app by vm.app.collectAsStateWithLifecycle()
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var pendingDelete by remember { mutableStateOf<ServerEntry?>(null) }
+
+    SettingsScaffold(
+        title = "设置",
+        subtitle = "配对过的电脑、SMTC 编排与关于",
+        onBack = onBack,
+        trailing = {
+            IconButton(onClick = onAddPair) {
+                Icon(Icons.Filled.Add, "添加电脑", tint = Color.White)
+            }
+        },
+    ) {
+        SectionLabel("我的电脑（${app.servers.size}）")
+        if (app.servers.isEmpty()) {
+            SettingsCard {
+                Text("还没有配对过电脑", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "在电脑端 Folia 的「SMTC 设置 · 手机遥控」整页打开服务，然后回来扫它的二维码。",
+                    color = Color.White.copy(alpha = 0.6f),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedButton(onClick = onAddPair) { Text("去配对") }
+            }
+        } else {
+            app.servers.forEach { server ->
+                val active = server.id == app.activeId
+                SettingsCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (active) {
+                                    Icon(
+                                        Icons.Filled.Check,
+                                        null,
+                                        tint = Color(0xFF7EE2A8),
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.size(6.dp))
+                                }
+                                Text(
+                                    server.displayName,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            }
+                            Text(
+                                server.address,
+                                color = Color.White.copy(alpha = 0.5f),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            if (active) {
+                                Text(
+                                    connectionLabel(ui.connection),
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
+                        if (!active) {
+                            TextButton(onClick = { vm.useServer(server.id) }) { Text("切换") }
+                        }
+                        IconButton(onClick = { pendingDelete = server }) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                "取消配对",
+                                tint = Color(0xFFFF8A80).copy(alpha = 0.85f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(onClick = onAddPair, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(6.dp))
+                Text("添加另一台电脑")
+            }
+        }
+
+        SectionLabel("这台电脑")
+        SettingsCard {
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onOpenSmtc),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("SMTC 设置", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "改电脑端系统媒体的三行文字、标签页标题与歌词延迟",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text("›", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.titleLarge)
+            }
+        }
+
+        SectionLabel("其他")
+        SettingsCard {
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onOpenAbout),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("关于", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "版本、作者与项目地址",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text("›", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.titleLarge)
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+
+    pendingDelete?.let { server ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("取消配对") },
+            text = {
+                Text(
+                    "确定要和「${server.displayName}」解除配对吗？\n" +
+                        "这台电脑的设备列表里也会删掉本机；要再连需要重新扫码。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    scope.launch { vm.removeServer(server.id) }
+                }) { Text("取消配对") }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("留着") } },
+        )
+    }
+}
+
+private fun connectionLabel(connection: ConnectionState): String = when (connection) {
+    is ConnectionState.Connected -> "已连接"
+    is ConnectionState.Connecting -> "正在连接…"
+    is ConnectionState.Error -> "连接失败：${connection.message}"
+    ConnectionState.Disconnected -> "未连接"
+}

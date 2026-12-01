@@ -1,11 +1,17 @@
 package com.minecraftmc22.foliaremote.data.remote
 
 import android.util.Log
+import com.minecraftmc22.foliaremote.data.local.ServerEntry
 import com.minecraftmc22.foliaremote.data.protocol.CommandMessage
+import com.minecraftmc22.foliaremote.data.protocol.ConfigPatch
+import com.minecraftmc22.foliaremote.data.protocol.ConfigResponse
 import com.minecraftmc22.foliaremote.data.protocol.PairResponse
 import com.minecraftmc22.foliaremote.data.protocol.RemoteJson
+import com.minecraftmc22.foliaremote.data.protocol.ServerEvent
 import com.minecraftmc22.foliaremote.data.protocol.StateMessage
 import com.minecraftmc22.foliaremote.data.protocol.encodeCommand
+import com.minecraftmc22.foliaremote.data.protocol.encodeConfigPatch
+import com.minecraftmc22.foliaremote.data.protocol.parseServerEvent
 import com.minecraftmc22.foliaremote.data.protocol.parseStateMessage
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -43,7 +49,7 @@ sealed interface ConnectionState {
  */
 class RemoteRepository(
     private val scope: CoroutineScope,
-    private val onState: (StateMessage) -> Unit,
+    private val onEvent: (ServerEvent) -> Unit,
     private val onConnection: (ConnectionState) -> Unit,
 ) {
     private val client = OkHttpClient.Builder()
@@ -168,7 +174,7 @@ class RemoteRepository(
             }
             override fun onMessage(ws: WebSocket, text: String) {
                 if (generation != connectionGeneration) return
-                parseStateMessage(text)?.let(onState)
+                onEvent(parseServerEvent(text))
             }
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 if (generation != connectionGeneration) return
@@ -199,11 +205,46 @@ class RemoteRepository(
             try {
                 client.newCall(request).execute().use { response ->
                     val text = response.body?.string().orEmpty()
-                    parseStateMessage(text)?.let { onState(it) }
+                    parseStateMessage(text)?.let { onEvent(ServerEvent.Playback(it)) }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "snapshot fetch failed", e)
             }
+        }
+    }
+
+    /** 读电脑端的 SMTC 配置（手机设置页打开时调）。 */
+    suspend fun fetchConfig(): ConfigResponse? = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url("$baseUrl/api/settings?token=$token").build()
+        try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                val parsed = RemoteJson.decodeFromString<ConfigResponse>(text)
+                if (parsed.ok) parsed else null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "config fetch failed", e)
+            null
+        }
+    }
+
+    /** 把改动提交给电脑端；返回是否被接受（校验由宿主的设置层做）。 */
+    suspend fun postConfig(patch: ConfigPatch): Result<Unit> = withContext(Dispatchers.IO) {
+        val body = encodeConfigPatch(patch).toRequestBody("application/json".toMediaType())
+        val request = Request.Builder()
+            .url("$baseUrl/api/settings?token=$token")
+            .post(body)
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                val parsed = runCatching { RemoteJson.decodeFromString<ConfigResponse>(text) }.getOrNull()
+                if (parsed?.ok == true) Result.success(Unit)
+                else Result.failure(Exception(parsed?.error ?: "HTTP ${response.code}"))
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "config push failed", e)
+            Result.failure(e)
         }
     }
 
@@ -227,8 +268,23 @@ class RemoteRepository(
         }
     }
 
-    /** 封面代理 URL：让 Coil 通过本机服务器拿封面（避免跨域/本地图）。 */
-    fun coverUrl(remoteUrl: String?): String? = remoteUrl?.let {
+    /**
+     * 取消配对时通知电脑端把本机从设备表里删掉（尽力而为：电脑关着/不在同一网络就跳过，
+     * 本地记录该删还是要删）。
+     */
+    suspend fun unpair(server: ServerEntry) = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("http://${server.host}:${server.port}/api/unpair?token=${server.token}")
+            .post("{}".toRequestBody("application/json".toMediaType()))
+            .build()
+        try {
+            client.newCall(request).execute().use { }
+        } catch (e: Exception) {
+            Log.w(TAG, "unpair notify failed", e)
+        }
+    }
+
+    /** 封面代理 URL：让 Coil 通过本机服务器拿封面（避免跨域/本地图）。 */    fun coverUrl(remoteUrl: String?): String? = remoteUrl?.let {
         "$baseUrl/api/cover?token=$token&url=${java.net.URLEncoder.encode(it, "UTF-8")}"
     }
 

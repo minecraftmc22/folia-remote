@@ -9,12 +9,15 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil.imageLoader
 import coil.request.ImageRequest
-import com.minecraftmc22.foliaremote.data.local.RemoteSettings
+import com.minecraftmc22.foliaremote.data.local.AppSettings
+import com.minecraftmc22.foliaremote.data.local.ServerEntry
 import com.minecraftmc22.foliaremote.data.local.SettingsStore
 import com.minecraftmc22.foliaremote.data.protocol.CommandMessage
+import com.minecraftmc22.foliaremote.data.protocol.ConfigMessage
+import com.minecraftmc22.foliaremote.data.protocol.ConfigPatch
 import com.minecraftmc22.foliaremote.data.protocol.LineDto
+import com.minecraftmc22.foliaremote.data.protocol.ServerEvent
 import com.minecraftmc22.foliaremote.data.protocol.SongDto
-import com.minecraftmc22.foliaremote.data.protocol.StateMessage
 import com.minecraftmc22.foliaremote.data.remote.ConnectionState
 import com.minecraftmc22.foliaremote.data.remote.RemoteRepository
 import com.minecraftmc22.foliaremote.session.RemoteMediaSessionService
@@ -28,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 /** 播放页 UI 状态。 */
 data class PlayerUiState(
@@ -44,6 +48,9 @@ data class PlayerUiState(
     val coverBitmap: Bitmap? = null,
 )
 
+/** 设置页/关于页要用的一次性提示（配对失败、被电脑端撤销等）。 */
+data class AppNotice(val text: String, val at: Long = System.currentTimeMillis())
+
 class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     private val settings = SettingsStore(app)
@@ -52,9 +59,18 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(PlayerUiState())
     val ui: StateFlow<PlayerUiState> = _ui.asStateFlow()
 
-    /** 是否已经配对过（有保存的 token）——决定启动进播放页还是配对页。 */
-    private val _isPaired = MutableStateFlow(false)
-    val isPaired: StateFlow<Boolean> = _isPaired.asStateFlow()
+    /** 配对过的电脑列表 + 当前用的那台。 */
+    private val _app = MutableStateFlow(AppSettings())
+    val app: StateFlow<AppSettings> = _app.asStateFlow()
+
+    /** 电脑端当前的 SMTC 配置（手机改之前先读它）。 */
+    private val _config = MutableStateFlow<ConfigMessage?>(null)
+    val config: StateFlow<ConfigMessage?> = _config.asStateFlow()
+
+    private val _notice = MutableStateFlow<AppNotice?>(null)
+    val notice: StateFlow<AppNotice?> = _notice.asStateFlow()
+
+    val isPaired: Boolean get() = _app.value.servers.isNotEmpty()
 
     /** 最近一次服务器推送的 position 与本地时间，用于平滑插值。 */
     private var lastServerPosition = 0.0
@@ -72,7 +88,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     init {
         repository = RemoteRepository(
             scope = viewModelScope,
-            onState = ::onState,
+            onEvent = ::onEvent,
             onConnection = { state ->
                 _ui.value = _ui.value.copy(connection = state)
             },
@@ -81,46 +97,154 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         RemoteMediaSessionService.commandHandler = { type, value -> sendCommand(type, value) }
 
         viewModelScope.launch {
-            val saved = settings.settings.first()
-            _isPaired.value = saved.token.isNotBlank()
-            if (saved.token.isNotBlank()) {
-                repository.configure(saved.host, saved.port, saved.token, saved.deviceName)
-                repository.connect()
-                RemoteMediaSessionService.start(getApplication())
+            val stored = settings.settings.first()
+            _app.value = stored
+            stored.active?.let { server ->
+                if (server.token.isNotBlank()) {
+                    repository.configure(server.host, server.port, server.token, server.deviceName)
+                    repository.connect()
+                    RemoteMediaSessionService.start(getApplication())
+                }
             }
         }
         startTicker()
     }
 
-    /** 配对：校验 code → 拿 token → 保存 → 连接。返回是否成功。 */
+    // ------------------------------------------------------------------ 电脑管理
+
+    /**
+     * 配对一台新电脑：校验 code → 拿 token → 存进列表 → 切过去并连接。
+     * 同一台电脑重复配对会替换旧条目，不会在列表里堆两条。
+     */
     suspend fun pair(host: String, port: Int, code: String, deviceName: String): Result<Unit> = withContext(Dispatchers.IO) {
         val result = repository.pair(host, port, code, deviceName)
-        if (result.ok && result.token != null) {
-            settings.save(RemoteSettings(host, port, result.token!!, deviceName))
-            withContext(Dispatchers.Main) {
-                _isPaired.value = true
-                repository.connect()
-                RemoteMediaSessionService.start(getApplication())
-            }
-            Result.success(Unit)
-        } else {
-            Result.failure(Exception(result.error ?: "配对失败"))
+        if (!result.ok || result.token == null) {
+            return@withContext Result.failure(Exception(result.error ?: "配对失败"))
         }
+        val token = result.token
+        val current = _app.value
+        val existing = current.servers.firstOrNull { it.host == host && it.port == port }
+        val entry = ServerEntry(
+            id = existing?.id ?: UUID.randomUUID().toString(),
+            host = host,
+            port = port,
+            token = token,
+            deviceName = deviceName,
+            name = existing?.name.orEmpty(),
+            tokenHash = result.tokenHash.orEmpty(),
+        )
+        val next = AppSettings(
+            servers = current.servers.filterNot { it.id == entry.id } + entry,
+            activeId = entry.id,
+        )
+        settings.save(next)
+        withContext(Dispatchers.Main) {
+            _app.value = next
+            connectTo(entry)
+        }
+        Result.success(Unit)
     }
 
-    /** 用已保存的设置重新连接（App 重启后）。 */
-    fun reconnect() {
+    /** 切到另一台电脑：断开旧的、连新的。 */
+    fun useServer(id: String) {
+        val current = _app.value
+        val server = current.servers.firstOrNull { it.id == id } ?: return
+        if (current.activeId == id && _ui.value.connection is ConnectionState.Connected) return
+        val next = current.copy(activeId = id)
+        _app.value = next
         viewModelScope.launch {
-            val saved = settings.settings.first()
-            if (saved.token.isNotBlank()) {
-                repository.configure(saved.host, saved.port, saved.token, saved.deviceName)
-                repository.connect()
-                RemoteMediaSessionService.start(getApplication())
+            settings.save(next)
+            connectTo(server)
+        }
+    }
+
+    /**
+     * 取消配对。先通知电脑端把自己从设备表里删掉（尽力而为，电脑关着也不影响本地删除），
+     * 再清本地记录。删的是当前这台时自动切到列表里的下一台。
+     */
+    fun removeServer(id: String) {
+        val current = _app.value
+        val target = current.servers.firstOrNull { it.id == id } ?: return
+        val rest = current.servers.filterNot { it.id == id }
+        val nextActive = if (current.activeId == id) {
+            rest.firstOrNull()?.id.orEmpty()
+        } else {
+            current.activeId
+        }
+        val next = AppSettings(servers = rest, activeId = nextActive)
+        viewModelScope.launch {
+            repository.unpair(target) // 尽力通知电脑端
+            settings.save(next)
+            _app.value = next
+            val fallback = next.servers.firstOrNull { it.id == nextActive }
+            if (fallback != null) {
+                connectTo(fallback)
+            } else {
+                disconnect()
             }
         }
     }
 
-    private fun onState(message: StateMessage) {
+    fun renameServer(id: String, name: String) {
+        val current = _app.value
+        val next = current.copy(servers = current.servers.map { if (it.id == id) it.copy(name = name.trim()) else it })
+        _app.value = next
+        viewModelScope.launch { settings.save(next) }
+    }
+
+    private fun connectTo(server: ServerEntry) {
+        _ui.value = PlayerUiState(connection = ConnectionState.Connecting)
+        _config.value = null
+        currentCoverUrl = null
+        loadedCoverKey = null
+        coverJob?.cancel()
+        repository.configure(server.host, server.port, server.token, server.deviceName)
+        repository.connect()
+        RemoteMediaSessionService.start(getApplication())
+    }
+
+    fun disconnect() {
+        repository.disconnect()
+        _ui.value = PlayerUiState()
+        _config.value = null
+        RemoteMediaSessionService.stop(getApplication())
+    }
+
+    fun clearNotice() {
+        _notice.value = null
+    }
+
+    // ------------------------------------------------------------------ 消息分流
+
+    private fun onEvent(event: ServerEvent) {
+        when (event) {
+            is ServerEvent.Playback -> onState(event.message)
+            is ServerEvent.Config -> _config.value = event.config
+            is ServerEvent.Revoked -> onRevoked(event.reason)
+            ServerEvent.Unknown -> Unit
+        }
+    }
+
+    /** 电脑端把本机从设备表里删掉了：清掉这台电脑的配对，回配对页。 */
+    private fun onRevoked(reason: String) {
+        val active = _app.value.active ?: return
+        viewModelScope.launch(Dispatchers.Main) {
+            val current = _app.value
+            val rest = current.servers.filterNot { it.id == active.id }
+            val next = AppSettings(servers = rest, activeId = rest.firstOrNull()?.id.orEmpty())
+            settings.save(next)
+            _app.value = next
+            RemoteMediaSessionService.stop(getApplication())
+            _notice.value = AppNotice(
+                if (reason == "revoked-by-host") "电脑端已取消这台手机的配对" else "配对已失效，请重新扫码",
+            )
+            repository.disconnect()
+            val fallback = rest.firstOrNull()
+            if (fallback != null) connectTo(fallback) else _ui.value = PlayerUiState()
+        }
+    }
+
+    private fun onState(message: com.minecraftmc22.foliaremote.data.protocol.StateMessage) {
         // WebSocket/HTTP 回调在 OkHttp 线程，切主线程再写 UI 状态与 MediaSession。
         viewModelScope.launch(Dispatchers.Main) {
             // 电脑端每秒还会推一个 kind=position 的进度小包。它只带 position 与 state，
@@ -131,7 +255,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 进度小包：只推进进度与播放状态，其余字段（歌曲/封面/歌词）保持不动。 */
-    private fun applyPosition(message: StateMessage) {
+    private fun applyPosition(message: com.minecraftmc22.foliaremote.data.protocol.StateMessage) {
         lastServerPosition = message.position
         lastServerAtMs = System.currentTimeMillis()
         lastPlaying = message.state == "playing"
@@ -148,7 +272,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 全量状态：歌曲、播放状态、时长、封面、歌词一起更新。 */
-    private fun applyState(message: StateMessage) {
+    private fun applyState(message: com.minecraftmc22.foliaremote.data.protocol.StateMessage) {
         val position = message.position
         lastServerPosition = position
         lastServerAtMs = System.currentTimeMillis()
@@ -172,6 +296,30 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         loadCover(if (hasSong) message.coverUrl else null)
         updateMediaSession()
     }
+
+    // ------------------------------------------------------------------ SMTC 配置
+
+    /** 打开设置页时拉一次；电脑端改了配置也会经 WS 主动推过来。 */
+    fun reloadConfig() {
+        viewModelScope.launch {
+            val fetched = repository.fetchConfig()
+            if (fetched != null && fetched.ok) {
+                _config.value = ConfigMessage(layout = fetched.layout, options = fetched.options)
+            }
+        }
+    }
+
+    /** 提交改动。返回是否被接受；电脑端会回推一份归一化后的配置。 */
+    suspend fun applyConfig(patch: ConfigPatch): Result<Unit> {
+        val result = repository.postConfig(patch)
+        if (result.isSuccess) {
+            delay(150) // 等电脑端把归一化后的配置推回来
+            reloadConfig()
+        }
+        return result
+    }
+
+    // ------------------------------------------------------------------ 播放
 
     /** 1Hz tick：playing 时本地插值推进 position，让进度条/歌词平滑。 */
     private fun startTicker() {
@@ -256,12 +404,6 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun playPause() = sendCommand(if (_ui.value.playing) "pause" else "toggle")
-
-    fun disconnect() {
-        repository.disconnect()
-        _isPaired.value = false
-        _ui.value = PlayerUiState()
-    }
 
     override fun onCleared() {
         ticker?.cancel()

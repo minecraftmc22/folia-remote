@@ -141,6 +141,25 @@ class RemoteMediaSessionService : Service() {
             else context.startService(intent)
         }
 
+        /**
+         * 取消配对后要把常驻通知与前置服务一起收掉——否则通知栏会留一条点不出结果的卡片，
+         * 系统媒体面板也还挂着上一台电脑的歌曲信息。
+         */
+        fun stop(context: Context) {
+            metaTitle = null
+            metaSubtitle = null
+            metaCover = null
+            metaPlaying = false
+            try {
+                session?.isActive = false
+                session?.release()
+            } catch (_: Exception) { /* 已经释放过 */ }
+            session = null
+            try {
+                context.stopService(Intent(context, RemoteMediaSessionService::class.java))
+            } catch (_: Exception) { /* 服务没起过 */ }
+        }
+
         /** 更新媒体元数据与播放状态；同时刷新常驻通知。 */
         fun update(
             context: Context,

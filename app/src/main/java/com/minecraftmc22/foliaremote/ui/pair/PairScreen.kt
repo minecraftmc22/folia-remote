@@ -64,7 +64,7 @@ fun PairScreen(vm: RemoteViewModel, onPaired: () -> Unit) {
     ) {
         Text("连接电脑", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "在电脑端 Folia 的「SMTC 设置 · 手机遥控」整页打开服务，然后用这里扫码或手动输入配对。",
+            "在电脑端 Folia 的「JES」整页打开手机遥控服务，然后用这里扫码或手动输入配对。",
             style = MaterialTheme.typography.bodyMedium,
         )
         Row(Modifier.fillMaxWidth()) {

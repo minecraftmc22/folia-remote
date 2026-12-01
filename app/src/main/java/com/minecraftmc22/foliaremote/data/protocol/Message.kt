@@ -5,6 +5,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** 全局 JSON 解析器：忽略未知字段，容忍宿主以后加字段。 */
 val RemoteJson = Json {
@@ -65,6 +69,102 @@ data class CommandMessage(
     val volume: Double? = null,
 )
 
+// ------------------------------------------------------------------ SMTC 配置
+//
+// 形状与模组 lib/config.mjs 的配置模型一一对应：
+//   layout  —— 五个目标各自一串片段，片段只有 kind 与（自定义文本类才有的）text 两个字段；
+//   options —— 开关与歌词延迟。
+// 手机只负责改这两样，写回去时由电脑端的宿主做校验与落盘，所以这里不做严格枚举校验。
+
+/** 一个片段。`kind` 取值见 ModFragmentKinds。 */
+@Serializable
+data class FragmentDto(
+    val kind: String = "",
+    val text: String = "",
+)
+
+/** 开关与延迟。字段全给默认值：电脑端没推某些键时按默认理解，写回去时只提交用户真改过的。 */
+@Serializable
+data class SettingsOptionsDto(
+    val enabled: Boolean = true,
+    val sendArtwork: Boolean = true,
+    val pageTitleEnabled: Boolean = true,
+    val lyricSyncMode: String = "auto",
+    val manualOffsetSeconds: Double = 0.0,
+    val autoBaselineSeconds: Double = 0.0,
+)
+
+/** 电脑端推来的当前配置。`kind` 固定是 "config"。 */
+@Serializable
+data class ConfigMessage(
+    val kind: String = "config",
+    val layout: Map<String, List<FragmentDto>> = emptyMap(),
+    val options: SettingsOptionsDto = SettingsOptionsDto(),
+)
+
+/** 手机提交给电脑端的补丁：只带要改的部分。 */
+@Serializable
+data class ConfigPatch(
+    val layout: Map<String, List<FragmentDto>>? = null,
+    val options: SettingsOptionsDto? = null,
+)
+
+/** 配置读写接口的响应。 */
+@Serializable
+data class ConfigResponse(
+    val ok: Boolean = false,
+    val layout: Map<String, List<FragmentDto>> = emptyMap(),
+    val options: SettingsOptionsDto = SettingsOptionsDto(),
+    val error: String? = null,
+)
+
+/** 五个编排目标 + 九个片段类型，与模组 lib/config.mjs 的常量保持一致。 */
+object ModTargets {
+    const val TITLE = "smtcTitle"
+    const val ARTIST = "smtcArtist"
+    const val ALBUM = "smtcAlbum"
+    const val PAGE_TITLE = "pageTitle"
+    const val STEAM = "steamText"
+
+    val ALL = listOf(TITLE, ARTIST, ALBUM, PAGE_TITLE, STEAM)
+
+    fun label(target: String): String = when (target) {
+        TITLE -> "系统媒体 · 标题栏"
+        ARTIST -> "系统媒体 · 歌手栏"
+        ALBUM -> "系统媒体 · 专辑栏"
+        PAGE_TITLE -> "标签页标题"
+        STEAM -> "Steam 正在玩"
+        else -> target
+    }
+}
+
+object ModFragmentKinds {
+    val ALL = listOf("song", "artist", "album", "lyric", "translation", "word", "progress", "site", "connector")
+
+    /** 带自定义文本的片段（site / connector 的文本就是输出，progress 的文本是模板）。 */
+    val CUSTOM_TEXT = listOf("site", "connector", "progress")
+
+    fun label(kind: String): String = when (kind) {
+        "song" -> "歌名"
+        "artist" -> "歌手"
+        "album" -> "专辑"
+        "lyric" -> "歌词"
+        "translation" -> "翻译"
+        "word" -> "逐词歌词"
+        "progress" -> "播放时长"
+        "site" -> "自定义文本"
+        "connector" -> "连接符"
+        else -> kind
+    }
+
+    fun hint(kind: String): String = when (kind) {
+        "progress" -> "留空用默认模板：{elapsed} {bar} {total}"
+        "connector" -> "例如「 - 」或「 · 」"
+        "site" -> "例如「 Folia 」"
+        else -> ""
+    }
+}
+
 /** 配对响应。 */
 @Serializable
 data class PairResponse(
@@ -84,6 +184,35 @@ fun parseStateMessage(text: String): StateMessage? = try {
 } catch (_: Exception) {
     null
 }
+
+/**
+ * 电脑端推来的一条消息。必须按 kind 分流：`position` 只带进度，`config` 只带配置，
+ * `revoked` 只带原因——拿它们当全量 state 解析会把界面清空。
+ */
+sealed interface ServerEvent {
+    data class Playback(val message: StateMessage) : ServerEvent
+    data class Config(val config: ConfigMessage) : ServerEvent
+    data class Revoked(val reason: String) : ServerEvent
+    data object Unknown : ServerEvent
+}
+
+fun parseServerEvent(text: String): ServerEvent = try {
+    val root = RemoteJson.parseToJsonElement(text).jsonObject
+    val kind = root["kind"]?.jsonPrimitive?.contentOrNull ?: "state"
+    when (kind) {
+        "config" -> ServerEvent.Config(RemoteJson.decodeFromString<ConfigMessage>(text))
+        "revoked" -> ServerEvent.Revoked((root["reason"] as? JsonPrimitive)?.contentOrNull ?: "revoked")
+        else -> {
+            val message = parseStateMessage(text)
+            if (message == null) ServerEvent.Unknown else ServerEvent.Playback(message)
+        }
+    }
+} catch (_: Exception) {
+    ServerEvent.Unknown
+}
+
+/** 把配置补丁序列化成 WS/HTTP 文本。 */
+fun encodeConfigPatch(patch: ConfigPatch): String = RemoteJson.encodeToString(patch)
 
 /** 把命令序列化成 WS 文本。 */
 fun encodeCommand(command: CommandMessage): String = RemoteJson.encodeToString(command)
