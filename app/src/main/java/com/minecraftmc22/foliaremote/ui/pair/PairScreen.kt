@@ -20,12 +20,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -62,9 +62,28 @@ fun PairScreen(vm: RemoteViewModel, onPaired: () -> Unit) {
             "在电脑端 Folia 的「SMTC 设置 · 手机遥控」整页打开服务，然后用这里扫码或手动输入配对。",
             style = MaterialTheme.typography.bodyMedium,
         )
-        SegmentedButtonRow(Modifier.fillMaxWidth()) {
-            SegmentedButton(selected = tab == 0, onClick = { tab = 0 }) { Text("扫码") }
-            SegmentedButton(selected = tab == 1, onClick = { tab = 1 }) { Text("手动输入") }
+        Row(Modifier.fillMaxWidth()) {
+            Button(
+                onClick = { tab = 0 },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (tab == 0) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (tab == 0) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            ) { Text("扫码") }
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = { tab = 1 },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (tab == 1) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (tab == 1) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            ) { Text("手动输入") }
         }
         if (tab == 0) ScanTab(vm, onPaired) else ManualTab(vm, onPaired)
     }
