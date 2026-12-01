@@ -23,6 +23,8 @@ import com.minecraftmc22.foliaremote.data.protocol.ServerEvent
 import com.minecraftmc22.foliaremote.data.protocol.SongDto
 import com.minecraftmc22.foliaremote.data.remote.ConnectionState
 import com.minecraftmc22.foliaremote.data.remote.RemoteRepository
+import com.minecraftmc22.foliaremote.data.update.UpdateChecker
+import com.minecraftmc22.foliaremote.data.update.UpdateInfo
 import com.minecraftmc22.foliaremote.session.RemoteMediaSessionService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 /** 播放页 UI 状态。 */
@@ -58,6 +61,31 @@ data class PlayerUiState(
 /** 设置页/关于页要用的一次性提示（配对失败、被电脑端撤销等）。 */
 data class AppNotice(val text: String, val at: Long = System.currentTimeMillis())
 
+/**
+ * 应用内更新的状态。
+ *
+ * `info` 只在「确实有比本机新的版本」时才非空——UI 不用自己再比一次版本号，
+ * 也不会出现「检查完提示已是最新，但对话框还弹着」这种事。
+ */
+data class UpdateState(
+    val checking: Boolean = false,
+    /** 有可用更新时非空。 */
+    val info: UpdateInfo? = null,
+    /** 上次检查完的时间（0 表示还没查过）。 */
+    val checkedAt: Long = 0L,
+    /** 手动检查的结果文案（已是最新 / 失败原因）；自动检查时不打扰用户，留空。 */
+    val message: String? = null,
+    val downloading: Boolean = false,
+    /** 下载进度 0..1。 */
+    val progress: Float = 0f,
+    /** 下载或安装失败的说明。 */
+    val error: String? = null,
+    /** 是否要弹「发现新版本」对话框。 */
+    val showDialog: Boolean = false,
+) {
+    val currentVersion: String get() = UpdateChecker.currentVersion
+}
+
 class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     private val settings = SettingsStore(app)
@@ -78,8 +106,17 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     private val _queue = MutableStateFlow<QueueMessage?>(null)
     val queue: StateFlow<QueueMessage?> = _queue.asStateFlow()
 
+    /** 应用内更新（查版本、下载、安装）。 */
+    private val _update = MutableStateFlow(UpdateState())
+    val update: StateFlow<UpdateState> = _update.asStateFlow()
+
     private val _notice = MutableStateFlow<AppNotice?>(null)
     val notice: StateFlow<AppNotice?> = _notice.asStateFlow()
+
+    /** 更新检查正在进行的协程：避免连点「检查更新」发一堆请求。 */
+    private var updateJob: Job? = null
+    /** 已经下好的更新包。权限没开时用户会点「重试」，没必要把 38MB 再下一遍。 */
+    private var downloadedApk: File? = null
 
     val isPaired: Boolean get() = _app.value.servers.isNotEmpty()
 
@@ -117,6 +154,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                     RemoteMediaSessionService.start(getApplication())
                 }
             }
+            // 设置读出来之后再查更新：放在这里才不会因为「默认值是开、用户其实关了」而误查。
+            if (stored.autoCheckUpdate) checkForUpdate(manual = false)
         }
         startTicker()
     }
@@ -473,6 +512,103 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { settings.save(next) }
     }
 
+    // ------------------------------------------------------------------ 应用更新
+
+    /** 「启动时自动检查更新」开关。 */
+    fun setAutoCheckUpdate(value: Boolean) {
+        val next = _app.value.copy(autoCheckUpdate = value)
+        _app.value = next
+        viewModelScope.launch { settings.save(next) }
+    }
+
+    /**
+     * 查一次新版本。
+     *
+     * `manual = false` 是启动时的自动检查：只在发现新版本、且用户没对这个版本点过
+     * 「不再提醒」时才弹框；查不到/已是最新都静默，不打扰。
+     * `manual = true` 是设置页点按钮：无论结果如何都给一句反馈。
+     */
+    fun checkForUpdate(manual: Boolean) {
+        if (_update.value.checking) return
+        updateJob?.cancel()
+        _update.value = _update.value.copy(checking = true, message = null, error = null)
+        updateJob = viewModelScope.launch {
+            val result = runCatching { UpdateChecker.latest() }
+            val info = result.getOrNull()
+            if (info == null) {
+                val reason = result.exceptionOrNull()?.message ?: "未知原因"
+                _update.value = _update.value.copy(
+                    checking = false,
+                    checkedAt = System.currentTimeMillis(),
+                    message = if (manual) "检查失败：$reason" else null,
+                )
+                return@launch
+            }
+            val newer = UpdateChecker.compareVersions(info.version, UpdateChecker.currentVersion) > 0
+            val ignored = _app.value.ignoredUpdateVersion
+            _update.value = _update.value.copy(
+                checking = false,
+                info = if (newer) info else null,
+                checkedAt = System.currentTimeMillis(),
+                message = if (!newer) "已是最新版本（${UpdateChecker.currentVersion}）" else null,
+                // 自动检查要尊重「不再提醒」；手动点进来的一定要看结果，所以照弹。
+                showDialog = newer && (manual || ignored != info.version),
+            )
+        }
+    }
+
+    /**
+     * 关掉更新对话框。
+     *
+     * `ignore = true` 记下这个版本，下次启动不再为它弹窗；换到更新的一版仍会提醒。
+     */
+    fun dismissUpdateDialog(ignore: Boolean) {
+        _update.value = _update.value.copy(showDialog = false, error = null)
+        if (!ignore) return
+        val version = _update.value.info?.version ?: return
+        val next = _app.value.copy(ignoredUpdateVersion = version)
+        _app.value = next
+        viewModelScope.launch { settings.save(next) }
+    }
+
+    /** 下载 APK 并交给系统安装器。 */
+    fun downloadAndInstallUpdate() {
+        val info = _update.value.info ?: return
+        if (_update.value.downloading) return
+        _update.value = _update.value.copy(downloading = true, progress = 0f, error = null)
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            // 上一轮已经下完了（比如只是「安装未知应用」没开）：直接用，别再走一遍网络。
+            val apk: File = downloadedApk?.takeIf { it.exists() && it.length() > 0 } ?: run {
+                val download = runCatching {
+                    UpdateChecker.download(context, info) { percent ->
+                        _update.value = _update.value.copy(progress = percent)
+                    }
+                }
+                val file = download.getOrNull()
+                if (file == null) {
+                    _update.value = _update.value.copy(
+                        downloading = false,
+                        error = "下载失败：${download.exceptionOrNull()?.message ?: "未知原因"}",
+                    )
+                    return@launch
+                }
+                downloadedApk = file
+                file
+            }
+            _update.value = _update.value.copy(downloading = false, progress = 1f)
+            val install = UpdateChecker.install(context, apk)
+            if (install.isFailure) {
+                val reason = install.exceptionOrNull()?.message ?: "无法启动安装"
+                _update.value = _update.value.copy(error = reason)
+                _notice.value = AppNotice(reason)
+            } else {
+                // 交给系统安装器了，对话框收起来；用户装完再打开就是新版本。
+                _update.value = _update.value.copy(showDialog = false, error = null)
+            }
+        }
+    }
+
     /**
      * 点歌词跳到这一行的开始时间。
      *
@@ -484,6 +620,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        updateJob?.cancel()
         ticker?.cancel()
         coverJob?.cancel()
         repository.disconnect()

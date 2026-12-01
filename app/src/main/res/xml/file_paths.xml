@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  应用内更新下载的 APK 存在 cacheDir/updates/ 下。给 FileProvider 开这条路径，
+  系统安装器才能通过 content:// 读到它（直接给 file:// 在 Android 7+ 会抛 FileUriExposedException）。
+-->
+<paths>
+    <cache-path name="updates" path="updates/" />
+</paths>

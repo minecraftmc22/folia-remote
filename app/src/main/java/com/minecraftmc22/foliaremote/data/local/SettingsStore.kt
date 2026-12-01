@@ -44,6 +44,15 @@ data class AppSettings(
     val activeId: String = "",
     /** 歌词区是否显示译文（电脑端会把译文随歌词一起发下来，这里只决定显示与否）。 */
     val showTranslation: Boolean = false,
+    /** 启动时自动去 GitHub 查有没有新版本。 */
+    val autoCheckUpdate: Boolean = true,
+    /**
+     * 用户点过「不再提醒」的那个版本。
+     *
+     * 只对这一个版本生效：发到下一个版本（比它新）时还会再提醒一次，
+     * 否则用户点过一次「不再提醒」就永远收不到更新了。
+     */
+    val ignoredUpdateVersion: String = "",
 ) {
     val active: ServerEntry? get() = servers.firstOrNull { it.id == activeId }
 }
@@ -58,6 +67,8 @@ class SettingsStore(private val context: Context) {
         val SERVERS = stringPreferencesKey("servers.v2")
         val ACTIVE = stringPreferencesKey("activeId.v2")
         val SHOW_TRANSLATION = booleanPreferencesKey("lyrics.showTranslation")
+        val AUTO_CHECK_UPDATE = booleanPreferencesKey("update.autoCheck")
+        val IGNORED_UPDATE_VERSION = stringPreferencesKey("update.ignoredVersion")
 
         // v1 的单条记录，只读一次用于迁移。
         val LEGACY_HOST = stringPreferencesKey("host")
@@ -95,6 +106,9 @@ class SettingsStore(private val context: Context) {
             servers = servers,
             activeId = activeId,
             showTranslation = prefs[Keys.SHOW_TRANSLATION] ?: false,
+            // 默认开：更新是这种「局域网小工具」最容易忘的事，开箱自动提醒一次比较合适。
+            autoCheckUpdate = prefs[Keys.AUTO_CHECK_UPDATE] ?: true,
+            ignoredUpdateVersion = prefs[Keys.IGNORED_UPDATE_VERSION].orEmpty(),
         )
     }
 
@@ -103,6 +117,8 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.SERVERS] = StoreJson.encodeToString(settings.servers)
             prefs[Keys.ACTIVE] = settings.activeId
             prefs[Keys.SHOW_TRANSLATION] = settings.showTranslation
+            prefs[Keys.AUTO_CHECK_UPDATE] = settings.autoCheckUpdate
+            prefs[Keys.IGNORED_UPDATE_VERSION] = settings.ignoredUpdateVersion
             // 迁移完就把旧字段清掉，避免下次又被搬一遍。
             prefs.remove(Keys.LEGACY_HOST)
             prefs.remove(Keys.LEGACY_PORT)

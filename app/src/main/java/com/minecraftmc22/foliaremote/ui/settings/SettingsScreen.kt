@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.minecraftmc22.foliaremote.BuildConfig
 import com.minecraftmc22.foliaremote.data.local.ServerEntry
 import com.minecraftmc22.foliaremote.data.remote.ConnectionState
 import com.minecraftmc22.foliaremote.vm.RemoteViewModel
@@ -121,6 +122,7 @@ fun SettingsScreen(
 ) {
     val app by vm.app.collectAsStateWithLifecycle()
     val ui by vm.ui.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var pendingDelete by remember { mutableStateOf<ServerEntry?>(null) }
 
@@ -252,6 +254,57 @@ fun SettingsScreen(
                 Switch(
                     checked = app.showTranslation,
                     onCheckedChange = { vm.setShowTranslation(it) },
+                )
+            }
+        }
+
+        SectionLabel("更新")
+        SettingsCard {
+            Row(
+                Modifier.fillMaxWidth().clickable { vm.setAutoCheckUpdate(!app.autoCheckUpdate) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("自动检测更新", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "每次打开 App 时去 GitHub 查一次，有新版本就问你要不要装",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(
+                    checked = app.autoCheckUpdate,
+                    onCheckedChange = { vm.setAutoCheckUpdate(it) },
+                )
+            }
+
+            val checking = update.checking
+            val available = update.info
+            Row(
+                // 正在检查时点不动：避免连点发出一串请求。
+                Modifier.fillMaxWidth().clickable(enabled = !checking) { vm.checkForUpdate(manual = true) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (checking) "正在检查…" else "检查更新",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        when {
+                            available != null -> "发现新版本 ${available.version}，点这里查看更新日志"
+                            update.message != null -> update.message!!
+                            else -> "当前版本 ${BuildConfig.VERSION_NAME}"
+                        },
+                        color = if (available != null) Color(0xFF7EE2A8) else Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text(
+                    if (available != null) "查看" else "检查",
+                    color = Color(0xFF9CC4FF),
+                    style = MaterialTheme.typography.bodyMedium,
                 )
             }
         }

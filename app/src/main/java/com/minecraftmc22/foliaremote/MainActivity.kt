@@ -45,6 +45,7 @@ import com.minecraftmc22.foliaremote.ui.settings.PhoneSmtcScreen
 import com.minecraftmc22.foliaremote.ui.settings.SettingsScreen
 import com.minecraftmc22.foliaremote.ui.settings.SmtcScreen
 import com.minecraftmc22.foliaremote.ui.theme.FoliaRemoteTheme
+import com.minecraftmc22.foliaremote.ui.update.UpdateDialog
 import com.minecraftmc22.foliaremote.ui.theme.rememberPageBackdrop
 import com.minecraftmc22.foliaremote.vm.RemoteViewModel
 
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
                 val ui by vm.ui.collectAsStateWithLifecycle()
                 val app by vm.app.collectAsStateWithLifecycle()
                 val notice by vm.notice.collectAsStateWithLifecycle()
+                val update by vm.update.collectAsStateWithLifecycle()
                 val navController = rememberNavController()
                 val backdrop = rememberPageBackdrop()
                 val deepLink by deepLinkState
@@ -194,6 +196,16 @@ class MainActivity : ComponentActivity() {
                         composable("about") {
                             AboutScreen(onBack = { navController.popBackStack() })
                         }
+                    }
+
+                    // 应用内更新：自动检查与设置页手动检查共用这一个对话框，盖在任何页面之上。
+                    if (update.showDialog) {
+                        UpdateDialog(
+                            state = update,
+                            onInstall = { vm.downloadAndInstallUpdate() },
+                            onIgnore = { vm.dismissUpdateDialog(ignore = true) },
+                            onLater = { vm.dismissUpdateDialog(ignore = false) },
+                        )
                     }
 
                     // 连接错误提示（轻量，只在状态变化时）。
