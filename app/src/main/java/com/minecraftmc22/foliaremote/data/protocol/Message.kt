@@ -44,6 +44,19 @@ data class LineDto(
 )
 
 /**
+ * 手机端的三行。电脑端用模组的片段引擎算好后随状态下发（state 与 position 都带），
+ * 手机只负责显示——拼装规则只有一份，两边不会不一致。
+ *
+ * 字段是 `null`（旧版模组 / 关掉了「手机端按编排显示三行」）时，手机退回歌曲原本的三行。
+ */
+@Serializable
+data class PhoneLinesDto(
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+)
+
+/**
  * 服务器 -> 手机的消息。电脑端所有广播都是这一种形状（kind 区分）。
  * 字段全部可选 + 默认，容忍不同 kind 缺字段。
  */
@@ -57,6 +70,8 @@ data class StateMessage(
     val coverUrl: String? = null,
     val songId: String? = null,
     val lyrics: List<LineDto> = emptyList(),
+    /** 手机通知/锁屏要显示的三行（电脑端编排好的）。 */
+    val phone: PhoneLinesDto? = null,
     val seq: Int = 0,
     val at: Long = 0L,
 )
@@ -92,6 +107,10 @@ data class SettingsOptionsDto(
     val lyricSyncMode: String = "auto",
     val manualOffsetSeconds: Double = 0.0,
     val autoBaselineSeconds: Double = 0.0,
+    /** 手机端是否按 phone* 三行显示（关掉时手机用歌曲原本的三行）。 */
+    val phoneEnabled: Boolean = true,
+    /** 手机的媒体通知/锁屏是否显示封面。 */
+    val phoneArtwork: Boolean = true,
 )
 
 /** 电脑端推来的当前配置。`kind` 固定是 "config"。 */
@@ -125,8 +144,16 @@ object ModTargets {
     const val ALBUM = "smtcAlbum"
     const val PAGE_TITLE = "pageTitle"
     const val STEAM = "steamText"
+    /** 手机端三行：电脑端用同一套片段引擎渲染好随状态下发，这里只负责让用户改编排。 */
+    const val PHONE_TITLE = "phoneTitle"
+    const val PHONE_ARTIST = "phoneArtist"
+    const val PHONE_ALBUM = "phoneAlbum"
 
+    /** 电脑端的五个目标。 */
     val ALL = listOf(TITLE, ARTIST, ALBUM, PAGE_TITLE, STEAM)
+
+    /** 手机端「手机端 SMTC」页只改这三个。 */
+    val PHONE_ALL = listOf(PHONE_TITLE, PHONE_ARTIST, PHONE_ALBUM)
 
     fun label(target: String): String = when (target) {
         TITLE -> "系统媒体 · 标题栏"
@@ -134,6 +161,9 @@ object ModTargets {
         ALBUM -> "系统媒体 · 专辑栏"
         PAGE_TITLE -> "标签页标题"
         STEAM -> "Steam 正在玩"
+        PHONE_TITLE -> "手机通知 · 标题行"
+        PHONE_ARTIST -> "手机通知 · 第二行"
+        PHONE_ALBUM -> "手机通知 · 第三行"
         else -> target
     }
 }

@@ -7,9 +7,12 @@
 - 扫码（`fmp://host:port/code`）或手动输入 `IP:端口 + 配对码` 配对电脑端
 - 手机端控制 播放/暂停/下一首/上一首/跳转进度
 - 显示 封面 + 歌曲名 + 歌手 + 专辑 + 播放时长 + 逐词高亮歌词
-- 竖屏一列、**横屏左右两栏**（封面在左，信息与控制都在右，矮屏可滚动）
+- 竖屏一列、**横屏左信息右歌词**：封面/歌曲信息/进度/控制收在左栏，右栏整块是滚动歌词（点一行跳到那一句）
+- 横屏默认**沉浸式全屏**（隐藏状态栏与导航栏，从边缘划出可临时唤出）
+- 封面那一块**左右滑动切上下首、单击播放/暂停**
 - **多台电脑**：配对过的电脑都留在列表里，随时切换；取消配对是双向的（电脑端的设备表里也会消失）
 - **手机端改电脑的 SMTC 配置**：三个开关、歌词延迟、五个目标的片段顺序与增删、连接符/自定义文本/进度模板
+- **手机端 SMTC**：手机自己的通知栏/锁屏那三行也能用同一套片段编排（歌名、歌手、专辑、歌词、逐词、播放时长、连接符…），开关在手机上、编排存在电脑上
 - 设置页 + 关于页（版本与 GitHub 地址）
 - 系统媒体通知（下拉栏 / 锁屏）也能控制播放，用 `MediaSessionCompat`
 - App 内 Liquid Glass 风格界面（[Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)）；Android 13+ 完整折射，老设备自动降级为半透明
@@ -42,6 +45,7 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 - 歌词：`state` 里带 `lyrics[]`，每行有 `fullText`（整行原文）与 `words[]`（逐词时间戳）
 - 控制：`{type: toggle|play|pause|next|previous|seek|setVolume}` 经 WS（或 `POST /api/command`）
 - 封面：`GET /api/cover?token=&url=` 由电脑端代理
+- 手机端三行：`state`/`position` 消息里的 `phone: {title, artist, album}`，由电脑端用片段引擎渲染；为 `null` 时手机用歌曲原本的三行
 - 配置：`GET /api/settings` 读当前 SMTC 编排与选项，`POST /api/settings {layout?, options?}` 提交补丁（由电脑端校验落盘后回推 `kind=config`）
 - 撤销：电脑端撤销设备时先发 `{kind:"revoked",reason:"revoked-by-host"}` 再断开；手机据此清本地配对。手机主动删电脑走 `POST /api/unpair`
 
@@ -49,6 +53,7 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 
 ## 版本
 
+- **1.2.0**：横屏改为「左信息 + 右歌词」并默认沉浸式全屏；封面区左右滑动切歌、单击播放/暂停；歌词点一行跳转；新增「手机端 SMTC」页（手机通知/锁屏三行 + 是否显示封面）；配对页加返回箭头并重排；主题换成深色 scheme（之前是 M3 亮色默认值，深底上会出现深灰字与紫色按钮）。
 - **1.1.0**：横屏布局、多电脑配对与切换、设置页、手机端 SMTC 编排、关于页；修掉连接层「旧 socket 收尾回调打翻新连接」。
 - **1.0.1**：修扫码配不上（二维码格式信息位序）与「状态每秒被清空」（进度包当全量状态解析）。
 - **1.0.0**：首个可用版本。

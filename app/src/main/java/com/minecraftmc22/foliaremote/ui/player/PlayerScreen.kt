@@ -3,8 +3,11 @@ package com.minecraftmc22.foliaremote.ui.player
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -42,19 +46,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.minecraftmc22.foliaremote.data.remote.ConnectionState
+import com.minecraftmc22.foliaremote.ui.lyrics.LyricsPane
 import com.minecraftmc22.foliaremote.ui.theme.glassCapsule
 import com.minecraftmc22.foliaremote.ui.theme.glassSurface
 import com.minecraftmc22.foliaremote.vm.PlayerUiState
 import com.minecraftmc22.foliaremote.vm.RemoteViewModel
+import kotlin.math.abs
 
 /** 秒 -> mm:ss。 */
 private fun fmt(sec: Double): String {
@@ -67,8 +76,8 @@ private fun fmt(sec: Double): String {
  * 播放页：整页背景是一层封面（模糊），所有玻璃控件浮在同一个 backdrop 上。
  * 背景内容必须先画，再画玻璃控件——drawBackdrop 会把背景录进去。
  *
- * 竖屏一列、横屏左右两栏：横屏可用高度只有 300~400dp，一列排下来控件会被挤出屏幕，
- * 所以横屏把封面挪到左边、信息与控制挪到右边，右栏还能滚动兜底。
+ * 竖屏一列；横屏左信息右歌词——横屏可用高度只有 300~400dp，一列排下来控件会被挤出屏幕，
+ * 所以封面/进度/控制收到左栏，右栏整块留给歌词（横屏时最想看的其实就是下一句唱什么）。
  */
 @Composable
 fun PlayerScreen(
@@ -102,6 +111,7 @@ fun PlayerScreen(
             )
         }
 
+        // 横屏是沉浸式全屏（系统栏隐藏），这里按安全区再让一圈：刘海/挖孔那侧不会压到封面。
         if (landscape) {
             LandscapeContent(
                 vm = vm,
@@ -134,13 +144,18 @@ private fun PortraitContent(
     onOpenSettings: () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 28.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         TopBar(state.connection, backdrop, onOpenSettings)
-        CoverCard(coverModel, backdrop, size = 240.dp)
-        TrackInfo(state)
+        SwipeableTrack(
+            vm = vm,
+            backdrop = backdrop,
+            state = state,
+            coverModel = coverModel,
+            coverSize = 240.dp,
+        )
         ProgressBlock(vm, state)
         Controls(vm, backdrop, state)
         BottomLinks(backdrop, onOpenLyrics, onOpenSettings, vertical = true)
@@ -157,34 +172,73 @@ private fun LandscapeContent(
     onOpenSettings: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 18.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 左：封面。用 aspectRatio + fillMaxHeight，横屏很矮时也不会把宽度撑爆。
-        Column(
-            Modifier.fillMaxHeight().width(240.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            CoverCard(coverModel, backdrop, size = null)
-            Spacer(Modifier.height(10.dp))
-            TrackInfo(state, compact = true)
+        // 左：封面 + 信息 + 进度 + 控制。封面边长跟着可用高度算，矮屏也不会被裁掉。
+        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+            val coverSide = minOf(maxWidth, maxHeight * 0.42f)
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                TopBar(state.connection, backdrop, onOpenSettings)
+                Spacer(Modifier.height(8.dp))
+                SwipeableTrack(
+                    vm = vm,
+                    backdrop = backdrop,
+                    state = state,
+                    coverModel = coverModel,
+                    coverSize = coverSide,
+                )
+                Spacer(Modifier.height(8.dp))
+                ProgressBlock(vm, state)
+                Spacer(Modifier.height(2.dp))
+                Controls(vm, backdrop, state)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "左右滑动切歌 · 单击播放/暂停",
+                    color = Color.White.copy(alpha = 0.35f),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
         }
 
-        // 右：状态、进度、控制。屏幕特别矮时允许滚动，不至于把控制条挤没。
-        Column(
-            Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.Start,
-        ) {
-            TopBar(state.connection, backdrop, onOpenSettings)
-            Spacer(Modifier.height(10.dp))
-            ProgressBlock(vm, state)
-            Spacer(Modifier.height(6.dp))
-            Controls(vm, backdrop, state)
-            Spacer(Modifier.height(8.dp))
-            BottomLinks(backdrop, onOpenLyrics, onOpenSettings, vertical = false)
+        // 右：歌词。点一行跳到那一句。
+        Column(Modifier.weight(1.15f).fillMaxHeight()) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "歌词",
+                    color = Color.White.copy(alpha = 0.75f),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "点一行跳转",
+                        color = Color.White.copy(alpha = 0.35f),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "全屏",
+                        color = Color.White.copy(alpha = 0.55f),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.clickable { onOpenLyrics() }.padding(2.dp),
+                    )
+                }
+            }
+            LyricsPane(
+                state = state,
+                backdrop = backdrop,
+                onSeek = { vm.seekTo(it) },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
@@ -210,15 +264,65 @@ private fun TopBar(connection: ConnectionState, backdrop: LayerBackdrop, onOpenS
 }
 
 /**
- * 封面卡片。`size` 为 null 时按可用宽度铺满并保持正方形（横屏用），
- * 否则用固定边长（竖屏 240dp）。
+ * 封面 + 曲目信息，整块可滑动：
+ *   - 左右划一下：上一首 / 下一首（超过阈值才算，竖着划不动它）；
+ *   - 单击：播放 / 暂停。
+ *
+ * 用自己的一段手势循环而不是 `clickable + detectHorizontalDragGestures`：两套手势检测叠在同一个节点上，
+ * 「拖完抬手」会被点击检测当成一次点击，于是拖一下切歌又顺手切了播放状态。
  */
 @Composable
-private fun CoverCard(coverModel: Any?, backdrop: LayerBackdrop, size: androidx.compose.ui.unit.Dp?) {
+private fun SwipeableTrack(
+    vm: RemoteViewModel,
+    backdrop: LayerBackdrop,
+    state: PlayerUiState,
+    coverModel: Any?,
+    coverSize: Dp,
+) {
+    Column(
+        Modifier.fillMaxWidth().pointerInput(Unit) {
+            val slop = viewConfiguration.touchSlop
+            val threshold = 64.dp.toPx()
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var dx = 0f
+                var dy = 0f
+                var moved = false
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    val delta = change.positionChange()
+                    dx += delta.x
+                    dy += delta.y
+                    if (!moved && (abs(dx) > slop || abs(dy) > slop)) moved = true
+                    if (moved) change.consume()
+                    if (!change.pressed) break
+                }
+                when {
+                    !moved -> vm.playPause()
+                    abs(dx) >= threshold && abs(dx) > abs(dy) * 1.5f ->
+                        if (dx < 0) vm.sendCommand("next") else vm.sendCommand("previous")
+                }
+            }
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        CoverCard(coverModel, backdrop, size = coverSize)
+        TrackInfo(state)
+    }
+}
+
+/**
+ * 封面卡片。`size` 为具体边长时按它画（横屏按可用高度算出来的那个值）。
+ */
+@Composable
+private fun CoverCard(coverModel: Any?, backdrop: LayerBackdrop, size: Dp) {
     val shape = RoundedCornerShape(28.dp)
-    val base = Modifier.glassSurface(backdrop, shape, alpha = 0.06f).padding(10.dp)
-    val sized = if (size != null) base.size(size) else base.fillMaxWidth().aspectRatio(1f)
-    Box(sized, contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.size(size).glassSurface(backdrop, shape, alpha = 0.06f).padding(10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         if (coverModel != null) {
             AsyncImage(
                 model = coverModel,
@@ -238,14 +342,14 @@ private fun CoverCard(coverModel: Any?, backdrop: LayerBackdrop, size: androidx.
 }
 
 @Composable
-private fun TrackInfo(state: PlayerUiState, compact: Boolean = false) {
+private fun TrackInfo(state: PlayerUiState) {
     Column(
-        horizontalAlignment = if (compact) Alignment.CenterHorizontally else Alignment.CenterHorizontally,
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text(
             state.song?.title?.ifBlank { null } ?: "未在播放",
-            style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.titleMedium,
             color = Color.White,
             textAlign = TextAlign.Center,
             maxLines = 2,
@@ -253,7 +357,7 @@ private fun TrackInfo(state: PlayerUiState, compact: Boolean = false) {
         )
         Text(
             listOf(state.song?.artist, state.song?.album).filter { !it.isNullOrBlank() }.joinToString(" — "),
-            style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = Color.White.copy(alpha = 0.7f),
             textAlign = TextAlign.Center,
             maxLines = 1,

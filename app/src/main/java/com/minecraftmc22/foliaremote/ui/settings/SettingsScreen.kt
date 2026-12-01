@@ -115,6 +115,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onAddPair: () -> Unit,
     onOpenSmtc: () -> Unit,
+    onOpenPhoneSmtc: () -> Unit,
     onOpenAbout: () -> Unit,
 ) {
     val app by vm.app.collectAsStateWithLifecycle()
@@ -137,7 +138,7 @@ fun SettingsScreen(
             SettingsCard {
                 Text("还没有配对过电脑", color = Color.White, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "在电脑端 Folia 的「SMTC 设置 · 手机遥控」整页打开服务，然后回来扫它的二维码。",
+                    "在电脑端 Folia 的「JES」整页打开手机遥控服务，然后回来扫它的二维码。",
                     color = Color.White.copy(alpha = 0.6f),
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -201,16 +202,30 @@ fun SettingsScreen(
             }
         }
 
-        SectionLabel("这台电脑")
+        SectionLabel("SMTC")
         SettingsCard {
             Row(
                 Modifier.fillMaxWidth().clickable(onClick = onOpenSmtc),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("SMTC 设置", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                    Text("电脑端 SMTC", color = Color.White, style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        "改电脑端系统媒体的三行文字、标签页标题与歌词延迟",
+                        "改电脑上系统媒体浮窗的三行文字、标签页标题与歌词延迟",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text("›", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.titleLarge)
+            }
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onOpenPhoneSmtc),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("手机端 SMTC", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "改这台手机通知栏与锁屏上显示的三行，以及要不要封面",
                         color = Color.White.copy(alpha = 0.6f),
                         style = MaterialTheme.typography.bodySmall,
                     )

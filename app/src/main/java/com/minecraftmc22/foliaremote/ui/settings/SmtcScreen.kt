@@ -194,7 +194,7 @@ fun SmtcScreen(vm: RemoteViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SwitchRow(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.weight(1f)) {
             Text(title, color = Color.White, style = MaterialTheme.typography.bodyMedium)
@@ -205,7 +205,7 @@ private fun SwitchRow(title: String, description: String, checked: Boolean, onCh
 }
 
 @Composable
-private fun TargetCard(target: String, fragments: List<FragmentDto>, onChange: (List<FragmentDto>) -> Unit) {
+internal fun TargetCard(target: String, fragments: List<FragmentDto>, onChange: (List<FragmentDto>) -> Unit) {
     var adding by remember { mutableStateOf(false) }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
 

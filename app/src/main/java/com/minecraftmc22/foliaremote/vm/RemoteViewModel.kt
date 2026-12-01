@@ -16,6 +16,7 @@ import com.minecraftmc22.foliaremote.data.protocol.CommandMessage
 import com.minecraftmc22.foliaremote.data.protocol.ConfigMessage
 import com.minecraftmc22.foliaremote.data.protocol.ConfigPatch
 import com.minecraftmc22.foliaremote.data.protocol.LineDto
+import com.minecraftmc22.foliaremote.data.protocol.PhoneLinesDto
 import com.minecraftmc22.foliaremote.data.protocol.ServerEvent
 import com.minecraftmc22.foliaremote.data.protocol.SongDto
 import com.minecraftmc22.foliaremote.data.remote.ConnectionState
@@ -46,6 +47,10 @@ data class PlayerUiState(
     val lyrics: List<LineDto> = emptyList(),
     val connection: ConnectionState = ConnectionState.Disconnected,
     val coverBitmap: Bitmap? = null,
+    /** 电脑端编排好的手机端三行；null 表示退回歌曲原本的三行。 */
+    val phone: PhoneLinesDto? = null,
+    /** 手机通知/锁屏是否显示封面（来自电脑端的手机端设置）。 */
+    val phoneArtwork: Boolean = true,
 )
 
 /** 设置页/关于页要用的一次性提示（配对失败、被电脑端撤销等）。 */
@@ -219,7 +224,12 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     private fun onEvent(event: ServerEvent) {
         when (event) {
             is ServerEvent.Playback -> onState(event.message)
-            is ServerEvent.Config -> _config.value = event.config
+            is ServerEvent.Config -> {
+                _config.value = event.config
+                // 手机端的三行是否显示封面由电脑端的设置决定：配置一到就套上，不用等下次换歌。
+                _ui.value = _ui.value.copy(phoneArtwork = event.config.options.phoneArtwork)
+                updateMediaSession()
+            }
             is ServerEvent.Revoked -> onRevoked(event.reason)
             ServerEvent.Unknown -> Unit
         }
@@ -262,6 +272,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         _ui.value = _ui.value.copy(
             playing = lastPlaying,
             positionSec = message.position,
+            // 手机端三行可能含歌词 / 进度条片段，电脑端每秒会带一份新的；没带就保持原样。
+            phone = message.phone ?: _ui.value.phone,
         )
         // 媒体会话的进度按秒更新就够了，没必要跟着 5Hz 的 UI ticker 反复重建。
         val now = System.currentTimeMillis()
@@ -290,6 +302,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
             coverProxyUrl = message.coverUrl?.let { repository.coverUrl(it) },
             lyrics = if (hasSong) message.lyrics else emptyList(),
             coverBitmap = if (hasSong && _ui.value.coverUrl == message.coverUrl) _ui.value.coverBitmap else null,
+            phone = message.phone,
         )
 
         // 封面异步加载（走电脑端代理），加载完更新 UI 与媒体通知。
@@ -380,12 +393,15 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun updateMediaSession(positionOverride: Double? = null) {
         val state = _ui.value
+        // 手机通知/锁屏的三行：电脑端编排好的优先，没有就退回歌曲原本的字段。
+        // 这样「关掉手机端编排」与「模组还是旧版」落到同一个行为上，不需要两套判断。
+        val phone = state.phone
         RemoteMediaSessionService.update(
             context = getApplication(),
-            title = state.song?.title ?: "",
-            artist = state.song?.artist ?: "",
-            album = state.song?.album ?: "",
-            cover = state.coverBitmap,
+            title = phone?.title?.ifBlank { null } ?: state.song?.title ?: "",
+            artist = phone?.artist ?: state.song?.artist ?: "",
+            album = phone?.album ?: state.song?.album ?: "",
+            cover = if (state.phoneArtwork) state.coverBitmap else null,
             playing = state.playing,
             positionSec = positionOverride ?: state.positionSec,
             durationSec = state.durationSec,
@@ -404,6 +420,16 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun playPause() = sendCommand(if (_ui.value.playing) "pause" else "toggle")
+
+    /**
+     * 点歌词跳到这一行的开始时间。
+     *
+     * 与拖动进度条走同一条 seek 命令：电脑端那边只有一个「跳到第几秒」，没必要为歌词再造一个。
+     */
+    fun seekTo(seconds: Double) {
+        if (!seconds.isFinite() || seconds < 0) return
+        sendCommand("seek", seconds)
+    }
 
     override fun onCleared() {
         ticker?.cancel()

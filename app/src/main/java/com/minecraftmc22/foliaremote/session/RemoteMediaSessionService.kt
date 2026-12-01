@@ -85,7 +85,10 @@ class RemoteMediaSessionService : Service() {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_remote)
             .setContentTitle(metaTitle ?: getString(R.string.notification_title))
-            .setContentText(metaSubtitle ?: getString(R.string.notification_connecting))
+            // 还没有任何元数据时才显示「连接中」；有歌但第二行按编排是空的，就老实显示空。
+            .setContentText(
+                if (metaTitle == null) getString(R.string.notification_connecting) else (metaSubtitle ?: ""),
+            )
             .setLargeIcon(metaCover)
             .setContentIntent(sessionActivity())
             .setOngoing(true)
@@ -228,7 +231,13 @@ class RemoteMediaSessionService : Service() {
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_remote)
                 .setContentTitle(metaTitle ?: context.getString(R.string.notification_title))
-                .setContentText(metaSubtitle ?: context.getString(R.string.notification_connecting))
+                .setContentText(
+                    if (metaTitle == null) {
+                        context.getString(R.string.notification_connecting)
+                    } else {
+                        metaSubtitle ?: ""
+                    },
+                )
                 .setLargeIcon(metaCover)
                 .setContentIntent(pi)
                 .setOngoing(true)

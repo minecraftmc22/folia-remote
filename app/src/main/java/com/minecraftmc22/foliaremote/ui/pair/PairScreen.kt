@@ -12,22 +12,33 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,12 +46,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -54,43 +70,86 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.launch
 
-/** 配对页：扫码 / 手动输入两个 tab。 */
+/**
+ * 配对页：扫码 / 手动输入。
+ *
+ * 排版按设置页的走法：深色渐变底、左对齐、一栏一栏的卡片，控件不再用 M3 默认的亮色（那会在深底上
+ * 变成深灰字 + 紫色按钮）。从设置页「添加另一台电脑」进来时左上角有返回箭头——首启时栈底就是这一页，
+ * 没有上一层可回，就不画那个箭头。
+ */
 @Composable
-fun PairScreen(vm: RemoteViewModel, onPaired: () -> Unit) {
+fun PairScreen(vm: RemoteViewModel, onBack: (() -> Unit)?, onPaired: () -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
-    Column(
-        Modifier.fillMaxSize().padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(Color(0xFF0B1220), Color(0xFF0E1526))),
+        ),
     ) {
-        Text("连接电脑", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            "在电脑端 Folia 的「JES」整页打开手机遥控服务，然后用这里扫码或手动输入配对。",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Row(Modifier.fillMaxWidth()) {
-            Button(
-                onClick = { tab = 0 },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (tab == 0) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = if (tab == 0) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-            ) { Text("扫码") }
-            Spacer(Modifier.width(8.dp))
-            Button(
-                onClick = { tab = 1 },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (tab == 1) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = if (tab == 1) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-            ) { Text("手动输入") }
+        Column(
+            Modifier.fillMaxSize().safeDrawingPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Color.White)
+                    }
+                }
+            }
+
+            Text(
+                "连接电脑",
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            Text(
+                "在电脑端 Folia 的「JES」整页打开手机遥控服务，再用这里扫码或手动输入配对。",
+                color = Color.White.copy(alpha = 0.55f),
+                style = MaterialTheme.typography.bodySmall,
+            )
+
+            Spacer(Modifier.height(6.dp))
+            Tabs(tab) { tab = it }
+            Spacer(Modifier.height(2.dp))
+
+            if (tab == 0) ScanTab(vm, onPaired) else ManualTab(vm, onPaired)
+            Spacer(Modifier.height(24.dp))
         }
-        if (tab == 0) ScanTab(vm, onPaired) else ManualTab(vm, onPaired)
+    }
+}
+
+/** 两段式切换：一块浅底 + 选中项更亮，比两个 Material 按钮干净。 */
+@Composable
+private fun Tabs(selected: Int, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf("扫码", "手动输入").forEachIndexed { index, label ->
+            val active = selected == index
+            Box(
+                Modifier.weight(1f)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    color = if (active) Color.White else Color.White.copy(alpha = 0.55f),
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
     }
 }
 
@@ -134,9 +193,14 @@ private fun ScanTab(vm: RemoteViewModel, onPaired: () -> Unit) {
     }
 
     if (!hasCamera) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("需要相机权限才能扫码，或切换到「手动输入」。")
-            Spacer(Modifier.height(12.dp))
+        Card {
+            Text("需要相机权限才能扫码", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "只用来识别电脑端显示的二维码，不拍照、不保存。不想给权限就切到「手动输入」。",
+                color = Color.White.copy(alpha = 0.55f),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Spacer(Modifier.height(6.dp))
             Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text("授予相机权限") }
         }
         return
@@ -162,84 +226,111 @@ private fun ScanTab(vm: RemoteViewModel, onPaired: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxWidth().height(300.dp)) {
-        AndroidView({ ctx ->
-            PreviewView(ctx).also { previewView ->
-                previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
-                providerFuture.addListener({
-                    try {
-                        val provider = providerFuture.get()
-                        if (!provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
-                            Toast.makeText(ctx, "没有可用的后置摄像头，请改用手动输入", Toast.LENGTH_LONG).show()
-                            return@addListener
-                        }
-                        val preview = Preview.Builder().build().also {
-                            it.setSurfaceProvider(previewView.surfaceProvider)
-                        }
-                        val analysis = ImageAnalysis.Builder()
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .build()
-                        analysis.setAnalyzer(executor) { imageProxy ->
-                            @Suppress("UnsafeOptInUsageError")
-                            val mediaImage = imageProxy.image
-                            if (mediaImage == null) {
-                                imageProxy.close()
-                                return@setAnalyzer
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 取景框：正方形、圆角、有细边。加它之前是一块没有边界的黑方块，看起来像页面坏了。
+        Box(
+            Modifier.fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color.Black.copy(alpha = 0.45f)),
+        ) {
+            AndroidView({ ctx ->
+                PreviewView(ctx).also { previewView ->
+                    previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
+                    providerFuture.addListener({
+                        try {
+                            val provider = providerFuture.get()
+                            if (!provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+                                Toast.makeText(ctx, "没有可用的后置摄像头，请改用手动输入", Toast.LENGTH_LONG).show()
+                                return@addListener
                             }
-                            val input = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-                            scanner.process(input)
-                                .addOnSuccessListener { barcodes ->
-                                    if (busy || handled.get()) return@addOnSuccessListener
-                                    val parsed = barcodes.firstNotNullOfOrNull { barcode ->
-                                        barcode.rawValue?.let { parsePairUri(it) }
-                                    }
-                                    if (parsed == null) return@addOnSuccessListener
-                                    // 同一帧里可能识别出多个码：只让第一个真正发起配对。
-                                    if (!handled.compareAndSet(false, true)) return@addOnSuccessListener
-                                    val (host, port, code) = parsed
-                                    scope.launch {
-                                        busy = true
-                                        val result = vm.pair(host, port, code, "Folia 遥控")
-                                        busy = false
-                                        if (result.isSuccess) {
-                                            onPaired()
-                                        } else {
-                                            // 配对失败（码过期/不同局域网）时允许继续扫，不用退出页面。
-                                            handled.set(false)
-                                            Toast.makeText(
-                                                context,
-                                                "配对失败：${result.exceptionOrNull()?.message}",
-                                                Toast.LENGTH_LONG,
-                                            ).show()
+                            val preview = Preview.Builder().build().also {
+                                it.setSurfaceProvider(previewView.surfaceProvider)
+                            }
+                            val analysis = ImageAnalysis.Builder()
+                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                .build()
+                            analysis.setAnalyzer(executor) { imageProxy ->
+                                @Suppress("UnsafeOptInUsageError")
+                                val mediaImage = imageProxy.image
+                                if (mediaImage == null) {
+                                    imageProxy.close()
+                                    return@setAnalyzer
+                                }
+                                val input = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+                                scanner.process(input)
+                                    .addOnSuccessListener { barcodes ->
+                                        if (busy || handled.get()) return@addOnSuccessListener
+                                        val parsed = barcodes.firstNotNullOfOrNull { barcode ->
+                                            barcode.rawValue?.let { parsePairUri(it) }
+                                        }
+                                        if (parsed == null) return@addOnSuccessListener
+                                        // 同一帧里可能识别出多个码：只让第一个真正发起配对。
+                                        if (!handled.compareAndSet(false, true)) return@addOnSuccessListener
+                                        val (host, port, code) = parsed
+                                        scope.launch {
+                                            busy = true
+                                            val result = vm.pair(host, port, code, "Folia 遥控")
+                                            busy = false
+                                            if (result.isSuccess) {
+                                                onPaired()
+                                            } else {
+                                                // 配对失败（码过期/不同局域网）时允许继续扫，不用退出页面。
+                                                handled.set(false)
+                                                Toast.makeText(
+                                                    context,
+                                                    "配对失败：${result.exceptionOrNull()?.message}",
+                                                    Toast.LENGTH_LONG,
+                                                ).show()
+                                            }
                                         }
                                     }
-                                }
-                                .addOnCompleteListener { imageProxy.close() }
+                                    .addOnCompleteListener { imageProxy.close() }
+                            }
+                            provider.unbindAll()
+                            provider.bindToLifecycle(
+                                lifecycleOwner,
+                                CameraSelector.DEFAULT_BACK_CAMERA,
+                                preview, analysis,
+                            )
+                        } catch (e: Exception) {
+                            Log.w("PairScreen", "camera bind failed", e)
+                            Toast.makeText(ctx, "相机启动失败，请改用手动输入", Toast.LENGTH_LONG).show()
                         }
-                        provider.unbindAll()
-                        provider.bindToLifecycle(
-                            lifecycleOwner,
-                            CameraSelector.DEFAULT_BACK_CAMERA,
-                            preview, analysis,
-                        )
-                    } catch (e: Exception) {
-                        Log.w("PairScreen", "camera bind failed", e)
-                        Toast.makeText(ctx, "相机启动失败，请改用手动输入", Toast.LENGTH_LONG).show()
-                    }
-                }, ContextCompat.getMainExecutor(ctx))
-            }
-        }, modifier = Modifier.fillMaxSize())
+                    }, ContextCompat.getMainExecutor(ctx))
+                }
+            }, modifier = Modifier.fillMaxSize())
 
-        if (busy) {
+            // 提示压在取景框底部，不额外占版面。
             Box(
-                Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0x88000000)),
-                contentAlignment = Alignment.Center,
+                Modifier.align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC0B1220))),
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
-                Text("配对中…", color = androidx.compose.ui.graphics.Color.White)
+                Text(
+                    "把电脑端显示的二维码放进取景框",
+                    color = Color.White.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (busy) {
+                Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
+                    Text("配对中…", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                }
             }
         }
+        Text(
+            "二维码 90 秒过期；扫不上就点电脑端「换一张」。",
+            color = Color.White.copy(alpha = 0.45f),
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
-    Text("把电脑端显示的二维码放进取景框", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -252,41 +343,59 @@ private fun ManualTab(vm: RemoteViewModel, onPaired: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedTextField(
-            value = host, onValueChange = { host = it },
-            label = { Text("IP 地址") }, placeholder = { Text("192.168.1.10") },
-            singleLine = true, modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = port, onValueChange = { port = it },
-            label = { Text("端口") }, placeholder = { Text("49468") },
-            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = code, onValueChange = { code = it },
-            label = { Text("配对码") }, placeholder = { Text("6 位数字") },
-            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = {
-                    val p = port.toIntOrNull()
-                    if (host.isBlank() || p == null || code.length != 6) {
-                        Toast.makeText(context, "请填完整的 IP、端口与 6 位配对码", Toast.LENGTH_SHORT).show()
-                        return@Button
-                    }
-                    busy = true
-                    scope.launch {
-                        val result = vm.pair(host.trim(), p, code.trim(), "Folia 遥控")
-                        busy = false
-                        if (result.isSuccess) onPaired()
-                        else Toast.makeText(context, "配对失败：${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
-                    }
-                },
-                enabled = !busy,
-            ) { Text(if (busy) "连接中…" else "配对并连接") }
+        Card {
+            OutlinedTextField(
+                value = host, onValueChange = { host = it },
+                label = { Text("IP 地址") }, placeholder = { Text("192.168.1.10") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = port, onValueChange = { port = it },
+                label = { Text("端口") }, placeholder = { Text("49468") },
+                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = code, onValueChange = { code = it },
+                label = { Text("配对码") }, placeholder = { Text("6 位数字") },
+                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                "这三个值都在电脑端「JES」整页里：地址和端口在上面，配对码是那六个数字。",
+                color = Color.White.copy(alpha = 0.45f),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
+
+        Button(
+            onClick = {
+                val p = port.toIntOrNull()
+                if (host.isBlank() || p == null || code.length != 6) {
+                    Toast.makeText(context, "请填完整的 IP、端口与 6 位配对码", Toast.LENGTH_SHORT).show()
+                    return@Button
+                }
+                busy = true
+                scope.launch {
+                    val result = vm.pair(host.trim(), p, code.trim(), "Folia 遥控")
+                    busy = false
+                    if (result.isSuccess) onPaired()
+                    else Toast.makeText(context, "配对失败：${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                }
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) { Text(if (busy) "连接中…" else "配对并连接") }
     }
+}
+
+/** 设置页那种一栏一栏的卡片（配对页与设置页同色系，切换过去不会觉得换了 App）。 */
+@Composable
+private fun Card(content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) { content() }
 }

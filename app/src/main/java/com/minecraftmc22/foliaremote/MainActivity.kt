@@ -3,6 +3,7 @@ package com.minecraftmc22.foliaremote
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,16 +16,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -35,8 +40,10 @@ import com.minecraftmc22.foliaremote.ui.lyrics.LyricsScreen
 import com.minecraftmc22.foliaremote.ui.pair.PairScreen
 import com.minecraftmc22.foliaremote.ui.player.PlayerScreen
 import com.minecraftmc22.foliaremote.ui.settings.AboutScreen
+import com.minecraftmc22.foliaremote.ui.settings.PhoneSmtcScreen
 import com.minecraftmc22.foliaremote.ui.settings.SettingsScreen
 import com.minecraftmc22.foliaremote.ui.settings.SmtcScreen
+import com.minecraftmc22.foliaremote.ui.theme.FoliaRemoteTheme
 import com.minecraftmc22.foliaremote.ui.theme.rememberPageBackdrop
 import com.minecraftmc22.foliaremote.vm.RemoteViewModel
 
@@ -63,7 +70,7 @@ class MainActivity : ComponentActivity() {
         deepLinkState.value = intent?.data?.let(::parseDeepLink)
 
         setContent {
-            MaterialTheme {
+            FoliaRemoteTheme {
                 val vm: RemoteViewModel = viewModel()
                 val ui by vm.ui.collectAsStateWithLifecycle()
                 val app by vm.app.collectAsStateWithLifecycle()
@@ -73,6 +80,30 @@ class MainActivity : ComponentActivity() {
                 val deepLink by deepLinkState
                 val isPaired = app.servers.isNotEmpty()
 
+                // 横屏默认全屏：隐藏状态栏与导航栏，只留手势。Folia 的遥控页在横屏时可用高度本来就紧，
+                // 再来一条导航栏会把控制条挤到屏幕外。系统栏仍可从边缘划出（BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE）。
+                val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+                DisposableEffect(landscape) {
+                    val window = this@MainActivity.window
+                    val bars = WindowCompat.getInsetsController(window, window.decorView)
+                    if (landscape) {
+                        bars.systemBarsBehavior =
+                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        bars.hide(WindowInsetsCompat.Type.systemBars())
+                    } else {
+                        bars.show(WindowInsetsCompat.Type.systemBars())
+                    }
+                    onDispose { bars.show(WindowInsetsCompat.Type.systemBars()) }
+                }
+
+                // 配对成功后回到播放页：栈里已经有 player 就退回去（顺手清掉中间的设置页），
+                // 没有就正常导航并去掉配对页。
+                val goPlayer: () -> Unit = {
+                    if (!navController.popBackStack("player", inclusive = false)) {
+                        navController.navigate("player") { popUpTo("pair") { inclusive = true } }
+                    }
+                }
+
                 // 深链进来时自动配对。注意不能直接解构 deepLink：它是 {@code by} 委托出来的
                 // 可空值，Kotlin 不会为它做智能转换，`val (a,b,c) = deepLink` 过不了编译。
                 LaunchedEffect(deepLink) {
@@ -81,7 +112,7 @@ class MainActivity : ComponentActivity() {
                     val result = vm.pair(host, port, code, "Folia 遥控")
                     deepLinkState.value = null
                     if (result.isSuccess) {
-                        navController.navigate("player") { popUpTo("pair") { inclusive = true } }
+                        goPlayer()
                     } else {
                         Toast.makeText(this@MainActivity, "配对失败：${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
                     }
@@ -92,7 +123,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(isPaired) {
                     val route = navController.currentDestination?.route
                     if (isPaired && deepLink == null && route != "player") {
-                        navController.navigate("player") { popUpTo("pair") { inclusive = true } }
+                        goPlayer()
                     }
                 }
 
@@ -108,8 +139,15 @@ class MainActivity : ComponentActivity() {
                     NavHost(navController = navController, startDestination = "pair") {
                         composable("pair") {
                             PairScreen(
-                                vm,
-                                onPaired = { navController.navigate("player") { popUpTo("pair") { inclusive = true } } },
+                                vm = vm,
+                                // 只有从设置页点「添加另一台电脑」进来时才有上一层可回；
+                                // 首启（栈底就是配对页）时不给返回箭头，免得点了没反应。
+                                onBack = if (navController.previousBackStackEntry != null) {
+                                    { navController.popBackStack() }
+                                } else {
+                                    null
+                                },
+                                onPaired = { goPlayer() },
                             )
                         }
                         composable("player") {
@@ -122,24 +160,29 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         composable("lyrics") {
-                            LyricsScreen(ui, backdrop, onBack = { navController.popBackStack() })
+                            LyricsScreen(
+                                state = ui,
+                                backdrop = backdrop,
+                                onBack = { navController.popBackStack() },
+                                onSeek = { vm.seekTo(it) },
+                            )
                         }
                         composable("settings") {
                             SettingsScreen(
                                 vm = vm,
                                 onBack = { navController.popBackStack() },
-                                onAddPair = {
-                                    navController.navigate("pair") {
-                                        popUpTo("settings") { inclusive = true }
-                                        launchSingleTop = true
-                                    }
-                                },
+                                // 不再 popUpTo(settings)：配对页要能「返回」回设置页。
+                                onAddPair = { navController.navigate("pair") },
                                 onOpenSmtc = { navController.navigate("smtc") },
+                                onOpenPhoneSmtc = { navController.navigate("phoneSmtc") },
                                 onOpenAbout = { navController.navigate("about") },
                             )
                         }
                         composable("smtc") {
                             SmtcScreen(vm, onBack = { navController.popBackStack() })
+                        }
+                        composable("phoneSmtc") {
+                            PhoneSmtcScreen(vm, onBack = { navController.popBackStack() })
                         }
                         composable("about") {
                             AboutScreen(onBack = { navController.popBackStack() })
