@@ -53,20 +53,17 @@ jobs:
           set -o pipefail
           gradle assembleRelease --no-daemon 2>&1 | tee build-output.log
           rc=${PIPESTATUS[0]}
-          # 把失败日志转成 ::error:: 注解，便于通过公开 API 读取。
+          # 失败时把日志写进 job summary，便于排查。
           if [ "$rc" -ne 0 ]; then
             echo "### Gradle 构建失败日志" >> "$GITHUB_STEP_SUMMARY"
             echo '```text' >> "$GITHUB_STEP_SUMMARY"
             tail -n 150 build-output.log >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
-            grep -E '^(e: |FAILURE:|\* What went wrong:|> |Caused by:|  > )' build-output.log | head -n 40 | while IFS= read -r line; do
-              echo "::error::$line"
-            done
           fi
           exit "$rc"
 
-      - name: Upload build log (always, for debugging)
-        if: always()
+      - name: Upload build log on failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
