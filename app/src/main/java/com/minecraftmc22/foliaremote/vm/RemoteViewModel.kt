@@ -272,6 +272,9 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         _ui.value = _ui.value.copy(
             playing = lastPlaying,
             positionSec = message.position,
+            // 时长也顺手接一下：切歌那一下的 state 里时长可能还是 0，进度包能把它补回来。
+            // 0 当作「这次没说」，不要把已经拿到的时长覆盖成 0。
+            durationSec = if (message.duration > 0) message.duration else _ui.value.durationSec,
             // 手机端三行可能含歌词 / 进度条片段，电脑端每秒会带一份新的；没带就保持原样。
             phone = message.phone ?: _ui.value.phone,
         )
@@ -293,11 +296,19 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
         val song = message.song
         val hasSong = song != null
+        // 换歌的那一瞬间宿主还没解析出新歌的时长，state 里会是 0。同一首歌的时长不会突然变 0，
+        // 所以这时候保留旧值（换歌了就清零，等进度包把新时长带回来）。
+        val sameSong = song?.id != null && song.id == _ui.value.song?.id
+        val duration = when {
+            message.duration > 0 -> message.duration
+            sameSong -> _ui.value.durationSec
+            else -> 0.0
+        }
         _ui.value = _ui.value.copy(
             song = song,
             playing = lastPlaying,
             positionSec = if (hasSong) position else 0.0,
-            durationSec = if (hasSong) message.duration else 0.0,
+            durationSec = if (hasSong) duration else 0.0,
             coverUrl = message.coverUrl,
             coverProxyUrl = message.coverUrl?.let { repository.coverUrl(it) },
             lyrics = if (hasSong) message.lyrics else emptyList(),
