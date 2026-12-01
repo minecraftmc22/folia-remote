@@ -42,8 +42,9 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 
 - 配对：`POST /api/pair {code, deviceName}` → `{token}`
 - 状态：WebSocket `/ws?token=` 推两种包——`kind=state` 是全量（歌曲/时长/封面/歌词），`kind=position` 只有 `position` + `state`；`GET /api/snapshot` 拉全量快照
-- 歌词：`state` 里带 `lyrics[]`，每行有 `fullText`（整行原文）与 `words[]`（逐词时间戳）
+- 歌词：`state` 里带 `lyrics[]`，每行有 `fullText`（整行原文）、`words[]`（逐词时间戳）与 `translation`（译文，没有时为空串）
 - 控制：`{type: toggle|play|pause|next|previous|seek|setVolume}` 经 WS（或 `POST /api/command`）
+- 播放列表：`{type:"queue"}` 要队列 → 电脑端回一条 `kind=queue`（`items[{i,t,a,r}]` + `length/currentIndex/queueKind`，最多 500 条）；`{type:"playItem", index, ref}` 点歌
 - 封面：`GET /api/cover?token=&url=` 由电脑端代理
 - 手机端三行：`state`/`position` 消息里的 `phone: {title, artist, album}`，由电脑端用片段引擎渲染；为 `null` 时手机用歌曲原本的三行
 - 配置：`GET /api/settings` 读当前 SMTC 编排与选项，`POST /api/settings {layout?, options?}` 提交补丁（由电脑端校验落盘后回推 `kind=config`）
@@ -53,6 +54,7 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 
 ## 版本
 
+- **1.2.1**：修横屏播放控制被屏幕下边缘切掉（左栏改成按剩余高度算封面，不再写死 42%）；背景封面加真实模糊（原来整屏就是一张未模糊的封面，封面自带的歌手名放大会变成压在标题和歌词上的巨大噪点）；歌词列表上下淡出、当前行不再半张卡露头；新增「播放列表」页（读电脑端队列、点一行就播）与「显示翻译」开关（设置 → 歌词）；修桥里 `unsubs.push(...).filter` 的写法——每次启动都会白记一条「订阅失败」。
 - **1.2.0**：横屏改为「左信息 + 右歌词」并默认沉浸式全屏；封面区左右滑动切歌、单击播放/暂停；歌词点一行跳转；新增「手机端 SMTC」页（手机通知/锁屏三行 + 是否显示封面）；配对页加返回箭头并重排；主题换成深色 scheme（之前是 M3 亮色默认值，深底上会出现深灰字与紫色按钮）。
 - **1.1.0**：横屏布局、多电脑配对与切换、设置页、手机端 SMTC 编排、关于页；修掉连接层「旧 socket 收尾回调打翻新连接」。
 - **1.0.1**：修扫码配不上（二维码格式信息位序）与「状态每秒被清空」（进度包当全量状态解析）。

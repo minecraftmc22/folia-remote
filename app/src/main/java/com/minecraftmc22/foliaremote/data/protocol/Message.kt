@@ -41,6 +41,18 @@ data class LineDto(
     @SerialName("endTime") val endTime: Double = 0.0,
     @SerialName("fullText") val fullText: String = "",
     val words: List<WordDto> = emptyList(),
+    /** 译文（电脑端从宿主的翻译轨/替代文本里取）。没有译文时是空串。 */
+    val translation: String = "",
+)
+
+/** 播放队列里的一首。字段名压到一个字母，队列几百条时不至于顶到 rpc 上限。 */
+@Serializable
+data class QueueItemDto(
+    @SerialName("i") val index: Int = 0,
+    @SerialName("t") val title: String = "",
+    @SerialName("a") val artist: String = "",
+    /** 电脑端给的歌曲句柄：点歌时带回去，宿主会先核对那个位置上还是不是这首歌。 */
+    @SerialName("r") val ref: String = "",
 )
 
 /**
@@ -82,6 +94,25 @@ data class CommandMessage(
     val type: String,
     val seconds: Double? = null,
     val volume: Double? = null,
+    /** `playItem` 用：队列里的第几条。 */
+    val index: Int? = null,
+    /** `playItem` 用：那一行当时的歌曲句柄（电脑端据此判断队列有没有变）。 */
+    val ref: String? = null,
+)
+
+/** 电脑端推来的播放队列（`kind` 固定是 "queue"）。 */
+@Serializable
+data class QueueMessage(
+    val kind: String = "queue",
+    val items: List<QueueItemDto> = emptyList(),
+    /** 队列总长（可能大于 items：手机上最多显示前 500 条）。 */
+    val length: Int = 0,
+    /** 当前播放的那首在队列里的位置；-1 表示不在队列里。 */
+    val currentIndex: Int = -1,
+    /** 队列来源：queue / fm / stage。 */
+    val queueKind: String = "queue",
+    val version: String = "",
+    val at: Long = 0L,
 )
 
 // ------------------------------------------------------------------ SMTC 配置
@@ -222,6 +253,7 @@ fun parseStateMessage(text: String): StateMessage? = try {
 sealed interface ServerEvent {
     data class Playback(val message: StateMessage) : ServerEvent
     data class Config(val config: ConfigMessage) : ServerEvent
+    data class Queue(val queue: QueueMessage) : ServerEvent
     data class Revoked(val reason: String) : ServerEvent
     data object Unknown : ServerEvent
 }
@@ -231,6 +263,8 @@ fun parseServerEvent(text: String): ServerEvent = try {
     val kind = root["kind"]?.jsonPrimitive?.contentOrNull ?: "state"
     when (kind) {
         "config" -> ServerEvent.Config(RemoteJson.decodeFromString<ConfigMessage>(text))
+        // 队列必须单独分流：拿它当全量 state 解析会把正在播放的歌清掉。
+        "queue" -> ServerEvent.Queue(RemoteJson.decodeFromString<QueueMessage>(text))
         "revoked" -> ServerEvent.Revoked((root["reason"] as? JsonPrimitive)?.contentOrNull ?: "revoked")
         else -> {
             val message = parseStateMessage(text)

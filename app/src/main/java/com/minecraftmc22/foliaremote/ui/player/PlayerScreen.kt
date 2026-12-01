@@ -1,5 +1,6 @@
 package com.minecraftmc22.foliaremote.ui.player
 
+import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
@@ -43,9 +44,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
@@ -76,7 +81,7 @@ private fun fmt(sec: Double): String {
  * 播放页：整页背景是一层封面（模糊），所有玻璃控件浮在同一个 backdrop 上。
  * 背景内容必须先画，再画玻璃控件——drawBackdrop 会把背景录进去。
  *
- * 竖屏一列；横屏左信息右歌词——横屏可用高度只有 300~400dp，一列排下来控件会被挤出屏幕，
+ * 竖屏一列；横屏左信息右歌词——横屏可用高度只有 300dp 上下，一列排下来控件会被挤出屏幕，
  * 所以封面/进度/控制收到左栏，右栏整块留给歌词（横屏时最想看的其实就是下一句唱什么）。
  */
 @Composable
@@ -84,7 +89,9 @@ fun PlayerScreen(
     vm: RemoteViewModel,
     backdrop: LayerBackdrop,
     state: PlayerUiState,
+    showTranslation: Boolean,
     onOpenLyrics: () -> Unit,
+    onOpenQueue: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     // 封面优先用 ViewModel 经电脑端代理下载好的位图（失败时退回代理 URL，再退回原始 URL）。
@@ -92,33 +99,17 @@ fun PlayerScreen(
     val landscape = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
 
     Box(Modifier.fillMaxSize()) {
-        // 背景层：封面大图 + 渐变遮罩（被 layerBackdrop 记录进 glass 效果）。
-        Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
-            if (coverModel != null) {
-                AsyncImage(
-                    model = coverModel,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        listOf(Color(0x990B1220), Color(0xE60B1220)),
-                    ),
-                ),
-            )
-        }
+        BackdropLayer(coverModel, backdrop)
 
-        // 横屏是沉浸式全屏（系统栏隐藏），这里按安全区再让一圈：刘海/挖孔那侧不会压到封面。
         if (landscape) {
             LandscapeContent(
                 vm = vm,
                 backdrop = backdrop,
                 state = state,
                 coverModel = coverModel,
+                showTranslation = showTranslation,
                 onOpenLyrics = onOpenLyrics,
+                onOpenQueue = onOpenQueue,
                 onOpenSettings = onOpenSettings,
             )
         } else {
@@ -128,9 +119,51 @@ fun PlayerScreen(
                 state = state,
                 coverModel = coverModel,
                 onOpenLyrics = onOpenLyrics,
+                onOpenQueue = onOpenQueue,
                 onOpenSettings = onOpenSettings,
             )
         }
+    }
+}
+
+/**
+ * 背景层：封面铺满 + 重模糊 + 渐变遮罩（被 layerBackdrop 记录进 glass 效果）。
+ *
+ * 一定要模糊：投屏/流媒体给的封面常常自带大号歌手名或封面字样（比如这张封面上印着
+ * "LUCAS & STEVE / BEST OF ME"），原图放大到整屏后那行字会变成屏幕中央一坨巨大的噪点，
+ * 直接压在标题和歌词上，看上去像布局坏了。模糊后只剩一层氛围色。
+ *
+ * minSdk 26 的机器没有 RenderEffect（API 31 起才有），blur 会被忽略，那边靠更重的遮罩压住。
+ */
+@Composable
+private fun BackdropLayer(coverModel: Any?, backdrop: LayerBackdrop) {
+    val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    Box(Modifier.fillMaxSize().background(Color(0xFF0B1220)).layerBackdrop(backdrop)) {
+        if (coverModel != null) {
+            AsyncImage(
+                model = coverModel,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                // 稍微放大，模糊后边缘不会露出底色。
+                modifier = Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.15f
+                        scaleY = 1.15f
+                    }
+                    .blur(radius = 56.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    if (canBlur) {
+                        listOf(Color(0x9E0B1220), Color(0xE80B1220))
+                    } else {
+                        listOf(Color(0xD60B1220), Color(0xF50B1220))
+                    },
+                ),
+            ),
+        )
     }
 }
 
@@ -141,14 +174,17 @@ private fun PortraitContent(
     state: PlayerUiState,
     coverModel: Any?,
     onOpenLyrics: () -> Unit,
+    onOpenQueue: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    // 竖屏一般放得下，但小屏 + 大字体缩放时也会超，加个滚动兜底，不裁控件。
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 20.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        TopBar(state.connection, backdrop, onOpenSettings)
+        TopBar(state.connection, backdrop, compact = false, onOpenSettings = onOpenSettings)
         SwipeableTrack(
             vm = vm,
             backdrop = backdrop,
@@ -157,59 +193,66 @@ private fun PortraitContent(
             coverSize = 240.dp,
         )
         ProgressBlock(vm, state)
-        Controls(vm, backdrop, state)
-        BottomLinks(backdrop, onOpenLyrics, onOpenSettings, vertical = true)
+        Controls(vm, backdrop, state, onOpenQueue = onOpenQueue)
+        BottomLinks(backdrop, onOpenLyrics, onOpenQueue, onOpenSettings)
     }
 }
 
+/**
+ * 横屏：左栏「封面 + 信息 + 进度 + 控制」，右栏歌词。
+ *
+ * 左栏不用百分比拍脑袋定封面大小，而是把「进度 + 控制」按固定高度先扣掉，剩下的高度全部给
+ * 封面块（weight(1f) + BoxWithConstraints 算边长）。之前写死 42% 高度，在 315dp 高的横屏上
+ * 累计超出 70dp，播放控制整条被屏幕下边缘切掉了。
+ */
 @Composable
 private fun LandscapeContent(
     vm: RemoteViewModel,
     backdrop: LayerBackdrop,
     state: PlayerUiState,
     coverModel: Any?,
+    showTranslation: Boolean,
     onOpenLyrics: () -> Unit,
+    onOpenQueue: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 18.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // 左：封面 + 信息 + 进度 + 控制。封面边长跟着可用高度算，矮屏也不会被裁掉。
-        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-            val coverSide = minOf(maxWidth, maxHeight * 0.42f)
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                TopBar(state.connection, backdrop, onOpenSettings)
-                Spacer(Modifier.height(8.dp))
-                SwipeableTrack(
-                    vm = vm,
-                    backdrop = backdrop,
-                    state = state,
-                    coverModel = coverModel,
-                    coverSize = coverSide,
-                )
-                Spacer(Modifier.height(8.dp))
-                ProgressBlock(vm, state)
-                Spacer(Modifier.height(2.dp))
-                Controls(vm, backdrop, state)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "左右滑动切歌 · 单击播放/暂停",
-                    color = Color.White.copy(alpha = 0.35f),
-                    style = MaterialTheme.typography.labelSmall,
-                )
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            TopBar(state.connection, backdrop, compact = true, onOpenSettings = null)
+            Spacer(Modifier.height(6.dp))
+            // 中间剩余高度：封面边长 = min(栏宽, 剩余高度 - 标题/歌手占位)，矮屏也不会溢出。
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                BoxWithConstraints {
+                    val side = minOf(maxWidth, maxHeight - 58.dp).coerceAtLeast(48.dp)
+                    SwipeableTrack(
+                        vm = vm,
+                        backdrop = backdrop,
+                        state = state,
+                        coverModel = coverModel,
+                        coverSize = side,
+                        compact = true,
+                    )
+                }
             }
+            Spacer(Modifier.height(6.dp))
+            ProgressBlock(vm, state, compact = true)
+            Spacer(Modifier.height(4.dp))
+            Controls(
+                vm = vm,
+                backdrop = backdrop,
+                state = state,
+                compact = true,
+                onOpenQueue = onOpenQueue,
+            )
         }
 
         // 右：歌词。点一行跳到那一句。
-        Column(Modifier.weight(1.15f).fillMaxHeight()) {
+        Column(Modifier.weight(1.1f).fillMaxHeight()) {
             Row(
-                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                Modifier.fillMaxWidth().padding(bottom = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -221,44 +264,63 @@ private fun LandscapeContent(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "点一行跳转",
-                        color = Color.White.copy(alpha = 0.35f),
+                        color = Color.White.copy(alpha = 0.32f),
                         style = MaterialTheme.typography.labelSmall,
                     )
-                    Spacer(Modifier.width(8.dp))
                     Text(
                         "全屏",
-                        color = Color.White.copy(alpha = 0.55f),
+                        color = Color.White.copy(alpha = 0.6f),
                         style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.clickable { onOpenLyrics() }.padding(2.dp),
+                        modifier = Modifier.clickable { onOpenLyrics() }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
+                    // 设置入口放在屏幕右上角，比挂在左栏顶部中间（原来那样）像样得多。
+                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            Icons.Filled.Settings,
+                            contentDescription = "设置",
+                            tint = Color.White.copy(alpha = 0.6f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
             LyricsPane(
                 state = state,
                 backdrop = backdrop,
+                showTranslation = showTranslation,
                 onSeek = { vm.seekTo(it) },
-                modifier = Modifier.fillMaxSize(),
+                // 必须带 weight：Column 里的非权重子项能拿到整列高度，直接 fillMaxSize 会把
+                // 列表撑到「顶栏 + 整屏高」，底部一截跑到屏幕外面去。
+                modifier = Modifier.weight(1f).fillMaxWidth(),
             )
         }
     }
 }
 
-/** 顶部：连接状态 + 设置入口。 */
+/** 顶部：连接状态（横屏时设置入口在歌词栏右上角，这里就不重复放了）。 */
 @Composable
-private fun TopBar(connection: ConnectionState, backdrop: LayerBackdrop, onOpenSettings: () -> Unit) {
+private fun TopBar(
+    connection: ConnectionState,
+    backdrop: LayerBackdrop,
+    compact: Boolean,
+    onOpenSettings: (() -> Unit)?,
+) {
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ConnectionBadge(connection, backdrop)
-        IconButton(onClick = onOpenSettings) {
-            Icon(
-                Icons.Filled.Settings,
-                contentDescription = "设置",
-                tint = Color.White.copy(alpha = 0.75f),
-                modifier = Modifier.size(22.dp),
-            )
+        ConnectionBadge(connection, backdrop, compact)
+        if (onOpenSettings != null) {
+            IconButton(onClick = onOpenSettings, modifier = if (compact) Modifier.size(34.dp) else Modifier) {
+                Icon(
+                    Icons.Filled.Settings,
+                    contentDescription = "设置",
+                    tint = Color.White.copy(alpha = 0.75f),
+                    modifier = Modifier.size(if (compact) 20.dp else 22.dp),
+                )
+            }
         }
     }
 }
@@ -278,6 +340,7 @@ private fun SwipeableTrack(
     state: PlayerUiState,
     coverModel: Any?,
     coverSize: Dp,
+    compact: Boolean = false,
 ) {
     Column(
         Modifier.fillMaxWidth().pointerInput(Unit) {
@@ -306,10 +369,10 @@ private fun SwipeableTrack(
             }
         },
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
     ) {
         CoverCard(coverModel, backdrop, size = coverSize)
-        TrackInfo(state)
+        TrackInfo(state, compact = compact)
     }
 }
 
@@ -341,8 +404,9 @@ private fun CoverCard(coverModel: Any?, backdrop: LayerBackdrop, size: Dp) {
     }
 }
 
+/** 曲目信息。横屏高度紧，标题只给一行，保证封面块高度可预测（不会因为长标题再溢出）。 */
 @Composable
-private fun TrackInfo(state: PlayerUiState) {
+private fun TrackInfo(state: PlayerUiState, compact: Boolean = false) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxWidth(),
@@ -352,7 +416,7 @@ private fun TrackInfo(state: PlayerUiState) {
             style = MaterialTheme.typography.titleMedium,
             color = Color.White,
             textAlign = TextAlign.Center,
-            maxLines = 2,
+            maxLines = if (compact) 1 else 2,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
@@ -366,9 +430,12 @@ private fun TrackInfo(state: PlayerUiState) {
     }
 }
 
-/** 进度条：拖动时只改本地值，松手才发一次 seek，避免拖一次发几十条命令。 */
+/**
+ * 进度条：拖动时只改本地值，松手才发一次 seek，避免拖一次发几十条命令。
+ * 横屏把时间放到滑杆两端，省掉一行高度。
+ */
 @Composable
-private fun ProgressBlock(vm: RemoteViewModel, state: PlayerUiState) {
+private fun ProgressBlock(vm: RemoteViewModel, state: PlayerUiState, compact: Boolean = false) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val live = if (state.durationSec > 0) {
         (state.positionSec / state.durationSec).toFloat().coerceIn(0f, 1f)
@@ -376,76 +443,140 @@ private fun ProgressBlock(vm: RemoteViewModel, state: PlayerUiState) {
     val animated by animateFloatAsState(targetValue = live, label = "progress")
     val shown = dragging ?: animated
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Slider(
-            value = shown,
-            onValueChange = { dragging = it },
-            onValueChangeFinished = {
-                val target = dragging
-                dragging = null
-                if (target != null && state.durationSec > 0) {
-                    vm.sendCommand("seek", target.toDouble() * state.durationSec)
-                }
-            },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    val onSeek: (Float) -> Unit = { dragging = it }
+    val onDone: () -> Unit = {
+        val target = dragging
+        dragging = null
+        if (target != null && state.durationSec > 0) {
+            vm.sendCommand("seek", target.toDouble() * state.durationSec)
+        }
+    }
+    val timeStyle = MaterialTheme.typography.bodySmall
+    val dim = Color.White.copy(alpha = 0.75f)
+
+    if (compact) {
+        // 时间固定宽度：不然 0:09 -> 0:10 时滑杆会跟着左右跳一下。
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 fmt(shown.toDouble() * state.durationSec),
-                color = Color.White.copy(alpha = 0.75f),
-                style = MaterialTheme.typography.bodySmall,
+                color = dim,
+                style = timeStyle,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(38.dp),
+            )
+            Slider(
+                value = shown,
+                onValueChange = onSeek,
+                onValueChangeFinished = onDone,
+                modifier = Modifier.weight(1f).padding(horizontal = 4.dp).heightIn(min = 24.dp),
             )
             Text(
                 fmt(state.durationSec),
-                color = Color.White.copy(alpha = 0.75f),
-                style = MaterialTheme.typography.bodySmall,
+                color = dim,
+                style = timeStyle,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.width(38.dp),
             )
+        }
+    } else {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Slider(
+                value = shown,
+                onValueChange = onSeek,
+                onValueChangeFinished = onDone,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(fmt(shown.toDouble() * state.durationSec), color = dim, style = timeStyle)
+                Text(fmt(state.durationSec), color = dim, style = timeStyle)
+            }
         }
     }
 }
 
 @Composable
-private fun Controls(vm: RemoteViewModel, backdrop: LayerBackdrop, state: PlayerUiState) {
+private fun Controls(
+    vm: RemoteViewModel,
+    backdrop: LayerBackdrop,
+    state: PlayerUiState,
+    compact: Boolean = false,
+    onOpenQueue: (() -> Unit)? = null,
+) {
     Row(
-        Modifier.glassCapsule(backdrop, alpha = 0.16f).padding(horizontal = 18.dp, vertical = 6.dp),
+        Modifier.glassCapsule(backdrop, alpha = 0.16f)
+            .padding(horizontal = if (compact) 10.dp else 16.dp, vertical = if (compact) 2.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
     ) {
-        IconButton(onClick = { vm.sendCommand("previous") }) {
-            Icon(Icons.Filled.SkipPrevious, "上一首", tint = Color.White, modifier = Modifier.size(32.dp))
+        // 播放列表入口：放在最左边，和「上一首」隔开一点，免得想切歌点成了列表。
+        if (onOpenQueue != null) {
+            IconButton(
+                onClick = onOpenQueue,
+                modifier = if (compact) Modifier.size(34.dp) else Modifier.size(40.dp),
+            ) {
+                Icon(
+                    Icons.Filled.QueueMusic,
+                    "播放列表",
+                    tint = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.size(if (compact) 20.dp else 24.dp),
+                )
+            }
+            Spacer(Modifier.width(if (compact) 2.dp else 6.dp))
         }
-        IconButton(onClick = { vm.playPause() }) {
+        IconButton(onClick = { vm.sendCommand("previous") }, modifier = if (compact) Modifier.size(38.dp) else Modifier) {
             Icon(
-                if (state.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                "播放/暂停", tint = Color.White, modifier = Modifier.size(40.dp),
+                Icons.Filled.SkipPrevious,
+                "上一首",
+                tint = Color.White,
+                modifier = Modifier.size(if (compact) 26.dp else 32.dp),
             )
         }
-        IconButton(onClick = { vm.sendCommand("next") }) {
-            Icon(Icons.Filled.SkipNext, "下一首", tint = Color.White, modifier = Modifier.size(32.dp))
+        IconButton(onClick = { vm.playPause() }, modifier = if (compact) Modifier.size(44.dp) else Modifier) {
+            Icon(
+                if (state.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                "播放/暂停", tint = Color.White,
+                modifier = Modifier.size(if (compact) 34.dp else 40.dp),
+            )
+        }
+        IconButton(onClick = { vm.sendCommand("next") }, modifier = if (compact) Modifier.size(38.dp) else Modifier) {
+            Icon(
+                Icons.Filled.SkipNext,
+                "下一首",
+                tint = Color.White,
+                modifier = Modifier.size(if (compact) 26.dp else 32.dp),
+            )
         }
     }
 }
 
-/** 「查看歌词 / 设置」两个入口。竖屏竖排、横屏横排，免得占掉本就不多的高度。 */
+/** 「播放列表 / 歌词」两个胶囊 + 设置文字。竖屏用（横屏这两个入口在左栏胶囊与歌词栏标题上）。 */
 @Composable
 private fun BottomLinks(
     backdrop: LayerBackdrop,
     onOpenLyrics: () -> Unit,
+    onOpenQueue: () -> Unit,
     onOpenSettings: () -> Unit,
-    vertical: Boolean,
 ) {
-    val lyrics: @Composable () -> Unit = {
+    val pill: @Composable (ImageVector, String, () -> Unit) -> Unit = { icon, text, onClick ->
         Row(
-            Modifier.glassCapsule(backdrop, alpha = 0.12f).clickable { onOpenLyrics() }
+            Modifier.glassCapsule(backdrop, alpha = 0.12f).clickable { onClick() }
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(Icons.Outlined.Subject, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(16.dp))
-            Text("歌词", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodyMedium)
+            Icon(icon, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(16.dp))
+            Text(text, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodyMedium)
         }
     }
-    val settings: @Composable () -> Unit = {
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            pill(Icons.Filled.QueueMusic, "播放列表", onOpenQueue)
+            pill(Icons.Outlined.Subject, "歌词", onOpenLyrics)
+        }
         Text(
             "设置",
             color = Color.White.copy(alpha = 0.55f),
@@ -453,22 +584,11 @@ private fun BottomLinks(
             modifier = Modifier.clickable { onOpenSettings() }.padding(horizontal = 8.dp, vertical = 6.dp),
         )
     }
-    if (vertical) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            lyrics()
-            settings()
-        }
-    } else {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            lyrics()
-            settings()
-        }
-    }
 }
 
 /** 顶部连接状态：区分「没连上」和「没在播放」，排查时一眼能看出来。 */
 @Composable
-private fun ConnectionBadge(connection: ConnectionState, backdrop: LayerBackdrop) {
+private fun ConnectionBadge(connection: ConnectionState, backdrop: LayerBackdrop, compact: Boolean = false) {
     val (text, color) = when (connection) {
         is ConnectionState.Connected -> "已连接 ${connection.host}:${connection.port}" to Color(0xFF7EE2A8)
         is ConnectionState.Connecting -> "正在连接…" to Color(0xFFFFD180)
@@ -482,6 +602,6 @@ private fun ConnectionBadge(connection: ConnectionState, backdrop: LayerBackdrop
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.glassCapsule(backdrop, alpha = 0.10f)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 3.dp else 4.dp),
     )
 }

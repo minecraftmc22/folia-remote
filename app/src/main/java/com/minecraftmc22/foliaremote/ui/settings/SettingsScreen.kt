@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -231,6 +232,27 @@ fun SettingsScreen(
                     )
                 }
                 Text("›", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.titleLarge)
+            }
+        }
+
+        SectionLabel("歌词")
+        SettingsCard {
+            Row(
+                Modifier.fillMaxWidth().clickable { vm.setShowTranslation(!app.showTranslation) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("显示翻译", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "歌词行下面再加一行译文（电脑端那首歌有译文时才显示，译文随歌词一起下发）",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(
+                    checked = app.showTranslation,
+                    onCheckedChange = { vm.setShowTranslation(it) },
+                )
             }
         }
 

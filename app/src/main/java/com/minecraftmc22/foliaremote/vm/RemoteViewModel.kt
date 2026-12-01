@@ -17,6 +17,8 @@ import com.minecraftmc22.foliaremote.data.protocol.ConfigMessage
 import com.minecraftmc22.foliaremote.data.protocol.ConfigPatch
 import com.minecraftmc22.foliaremote.data.protocol.LineDto
 import com.minecraftmc22.foliaremote.data.protocol.PhoneLinesDto
+import com.minecraftmc22.foliaremote.data.protocol.QueueItemDto
+import com.minecraftmc22.foliaremote.data.protocol.QueueMessage
 import com.minecraftmc22.foliaremote.data.protocol.ServerEvent
 import com.minecraftmc22.foliaremote.data.protocol.SongDto
 import com.minecraftmc22.foliaremote.data.remote.ConnectionState
@@ -71,6 +73,10 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     /** 电脑端当前的 SMTC 配置（手机改之前先读它）。 */
     private val _config = MutableStateFlow<ConfigMessage?>(null)
     val config: StateFlow<ConfigMessage?> = _config.asStateFlow()
+
+    /** 电脑端的播放队列（手机「播放列表」页）。null 表示还没拿到。 */
+    private val _queue = MutableStateFlow<QueueMessage?>(null)
+    val queue: StateFlow<QueueMessage?> = _queue.asStateFlow()
 
     private val _notice = MutableStateFlow<AppNotice?>(null)
     val notice: StateFlow<AppNotice?> = _notice.asStateFlow()
@@ -138,7 +144,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
             name = existing?.name.orEmpty(),
             tokenHash = result.tokenHash.orEmpty(),
         )
-        val next = AppSettings(
+        // 用 copy() 而不是新造一个：新造会把 showTranslation 这类本机偏好重置成默认值。
+        val next = current.copy(
             servers = current.servers.filterNot { it.id == entry.id } + entry,
             activeId = entry.id,
         )
@@ -176,7 +183,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             current.activeId
         }
-        val next = AppSettings(servers = rest, activeId = nextActive)
+        val next = current.copy(servers = rest, activeId = nextActive)
         viewModelScope.launch {
             repository.unpair(target) // 尽力通知电脑端
             settings.save(next)
@@ -200,6 +207,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     private fun connectTo(server: ServerEntry) {
         _ui.value = PlayerUiState(connection = ConnectionState.Connecting)
         _config.value = null
+        _queue.value = null
         currentCoverUrl = null
         loadedCoverKey = null
         coverJob?.cancel()
@@ -212,6 +220,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         repository.disconnect()
         _ui.value = PlayerUiState()
         _config.value = null
+        _queue.value = null
         RemoteMediaSessionService.stop(getApplication())
     }
 
@@ -230,6 +239,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.value = _ui.value.copy(phoneArtwork = event.config.options.phoneArtwork)
                 updateMediaSession()
             }
+            is ServerEvent.Queue -> _queue.value = event.queue
             is ServerEvent.Revoked -> onRevoked(event.reason)
             ServerEvent.Unknown -> Unit
         }
@@ -241,7 +251,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.Main) {
             val current = _app.value
             val rest = current.servers.filterNot { it.id == active.id }
-            val next = AppSettings(servers = rest, activeId = rest.firstOrNull()?.id.orEmpty())
+            val next = current.copy(servers = rest, activeId = rest.firstOrNull()?.id.orEmpty())
             settings.save(next)
             _app.value = next
             RemoteMediaSessionService.stop(getApplication())
@@ -431,6 +441,37 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun playPause() = sendCommand(if (_ui.value.playing) "pause" else "toggle")
+
+    /**
+     * 向电脑端要一份播放队列。打开「播放列表」页时调一次；
+     * 之后队列变化（加歌/删歌/换歌）电脑端会自己推新的，不用反复轮询。
+     */
+    fun requestQueue() {
+        repository.sendCommand(CommandMessage(type = "queue"))
+    }
+
+    /**
+     * 点队列里的某一行 → 让电脑端播它。
+     *
+     * 带上 ref：电脑端会先核对那个位置上还是不是这首歌（队列可能刚被别处改过），
+     * 不是就什么都不做，免得点 A 播成 B。
+     */
+    fun playQueueItem(item: QueueItemDto) {
+        repository.sendCommand(
+            CommandMessage(
+                type = "playItem",
+                index = item.index,
+                ref = item.ref.ifBlank { null },
+            ),
+        )
+    }
+
+    /** 歌词翻译开关（本机设置，不影响电脑端）。 */
+    fun setShowTranslation(value: Boolean) {
+        val next = _app.value.copy(showTranslation = value)
+        _app.value = next
+        viewModelScope.launch { settings.save(next) }
+    }
 
     /**
      * 点歌词跳到这一行的开始时间。

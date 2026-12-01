@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -19,12 +20,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.Backdrop
@@ -40,12 +48,13 @@ import com.minecraftmc22.foliaremote.vm.PlayerUiState
 fun LyricsScreen(
     state: PlayerUiState,
     backdrop: Backdrop,
+    showTranslation: Boolean,
     onBack: () -> Unit,
     onSeek: (Double) -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 28.dp),
+            Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -62,9 +71,11 @@ fun LyricsScreen(
             LyricsPane(
                 state = state,
                 backdrop = backdrop,
+                showTranslation = showTranslation,
                 onSeek = onSeek,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 80.dp),
+                // weight 而不是 fillMaxSize：Column 的非权重子项会拿到整列高度，列表就顶出屏幕了。
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(top = 20.dp, bottom = 80.dp),
             )
         }
     }
@@ -82,7 +93,8 @@ fun LyricsPane(
     backdrop: Backdrop,
     onSeek: (Double) -> Unit,
     modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(0.dp),
+    showTranslation: Boolean = false,
+    contentPadding: PaddingValues = PaddingValues(vertical = 20.dp),
 ) {
     val lines = state.lyrics
     if (lines.isEmpty()) {
@@ -107,7 +119,7 @@ fun LyricsPane(
 
     LazyColumn(
         state = listState,
-        modifier = modifier,
+        modifier = modifier.fadeTopBottom(),
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -116,6 +128,7 @@ fun LyricsPane(
                 line = line,
                 active = index == currentIndex,
                 position = state.positionSec,
+                showTranslation = showTranslation,
                 onClick = { onSeek(line.startTime) },
                 modifier = Modifier.glassSurface(
                     backdrop,
@@ -130,30 +143,66 @@ fun LyricsPane(
 /** 换行时把当前行滚到偏上一点的位置（留出下文的上下文）。 */
 @Composable
 private fun AutoScrollToCurrent(listState: LazyListState, currentIndex: Int) {
+    val lookBehind = with(LocalDensity.current) { 40.dp.roundToPx() }
     LaunchedEffect(currentIndex) {
         if (currentIndex < 0) return@LaunchedEffect
         // 用户刚拖动列表时别抢：等它自己停下再跟。
         if (listState.isScrollInProgress) return@LaunchedEffect
-        runCatching { listState.animateScrollToItem(currentIndex, scrollOffset = -120) }
+        runCatching { listState.animateScrollToItem(currentIndex, scrollOffset = -lookBehind) }
     }
 }
+
+/**
+ * 列表上下边缘淡出（DstIn 遮罩）。歌词是「滚到一半」的状态，硬切一刀会看到半张卡片，
+ * 淡出后是自然的渐隐。配合 contentPadding 的上下留白，滚到顶/底时正文不会落在淡出区里。
+ */
+private fun Modifier.fadeTopBottom(edge: Dp = 20.dp): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        if (size.height <= 0f) return@drawWithContent
+        val fade = edge.toPx().coerceAtMost(size.height / 3f)
+        val top = (fade / size.height).coerceIn(0f, 0.49f)
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.Transparent,
+                top to Color.Black,
+                1f - top to Color.Black,
+                1f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
 
 @Composable
 private fun LyricLine(
     line: LineDto,
     active: Boolean,
     position: Double,
+    showTranslation: Boolean,
     onClick: () -> Unit,
     modifier: Modifier,
 ) {
     val text = buildLyricText(line, active, position)
-    Text(
-        text = text,
-        fontSize = if (active) 19.sp else 15.sp,
-        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-        color = Color.White,
-        modifier = modifier.clickable { onClick() },
-    )
+    val translation = line.translation.trim()
+    Column(modifier.clickable { onClick() }) {
+        Text(
+            text = text,
+            fontSize = if (active) 19.sp else 15.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            color = Color.White,
+        )
+        // 译文比原文小一号、淡一点：同一行里是补充信息，不该和原文抢注意力。
+        if (showTranslation && translation.isNotEmpty()) {
+            Text(
+                text = translation,
+                fontSize = if (active) 14.sp else 12.sp,
+                color = Color.White.copy(alpha = if (active) 0.72f else 0.5f),
+                lineHeight = if (active) 19.sp else 16.sp,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
 }
 
 /** 逐词高亮：当前时间落在词的 [startTime, endTime] 内则该词高亮。 */

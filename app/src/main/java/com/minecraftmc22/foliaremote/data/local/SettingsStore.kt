@@ -2,6 +2,7 @@ package com.minecraftmc22.foliaremote.data.local
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -36,11 +37,13 @@ data class ServerEntry(
     val address: String get() = "$host:$port"
 }
 
-/** 全部本机设置：配对过的电脑 + 当前用的是哪台。 */
+/** 全部本机设置：配对过的电脑 + 当前用的是哪台 + 本机的显示偏好。 */
 @Serializable
 data class AppSettings(
     val servers: List<ServerEntry> = emptyList(),
     val activeId: String = "",
+    /** 歌词区是否显示译文（电脑端会把译文随歌词一起发下来，这里只决定显示与否）。 */
+    val showTranslation: Boolean = false,
 ) {
     val active: ServerEntry? get() = servers.firstOrNull { it.id == activeId }
 }
@@ -54,6 +57,7 @@ class SettingsStore(private val context: Context) {
     private object Keys {
         val SERVERS = stringPreferencesKey("servers.v2")
         val ACTIVE = stringPreferencesKey("activeId.v2")
+        val SHOW_TRANSLATION = booleanPreferencesKey("lyrics.showTranslation")
 
         // v1 的单条记录，只读一次用于迁移。
         val LEGACY_HOST = stringPreferencesKey("host")
@@ -87,13 +91,18 @@ class SettingsStore(private val context: Context) {
         val activeId = prefs[Keys.ACTIVE]
             ?.takeIf { id -> servers.any { it.id == id } }
             ?: servers.firstOrNull()?.id.orEmpty()
-        AppSettings(servers = servers, activeId = activeId)
+        AppSettings(
+            servers = servers,
+            activeId = activeId,
+            showTranslation = prefs[Keys.SHOW_TRANSLATION] ?: false,
+        )
     }
 
     suspend fun save(settings: AppSettings) {
         context.remoteDataStore.edit { prefs ->
             prefs[Keys.SERVERS] = StoreJson.encodeToString(settings.servers)
             prefs[Keys.ACTIVE] = settings.activeId
+            prefs[Keys.SHOW_TRANSLATION] = settings.showTranslation
             // 迁移完就把旧字段清掉，避免下次又被搬一遍。
             prefs.remove(Keys.LEGACY_HOST)
             prefs.remove(Keys.LEGACY_PORT)

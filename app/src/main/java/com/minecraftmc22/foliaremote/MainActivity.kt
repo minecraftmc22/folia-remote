@@ -38,6 +38,7 @@ import androidx.navigation.compose.rememberNavController
 import com.minecraftmc22.foliaremote.data.remote.ConnectionState
 import com.minecraftmc22.foliaremote.ui.lyrics.LyricsScreen
 import com.minecraftmc22.foliaremote.ui.pair.PairScreen
+import com.minecraftmc22.foliaremote.ui.queue.QueueScreen
 import com.minecraftmc22.foliaremote.ui.player.PlayerScreen
 import com.minecraftmc22.foliaremote.ui.settings.AboutScreen
 import com.minecraftmc22.foliaremote.ui.settings.PhoneSmtcScreen
@@ -155,7 +156,9 @@ class MainActivity : ComponentActivity() {
                                 vm = vm,
                                 backdrop = backdrop,
                                 state = ui,
+                                showTranslation = app.showTranslation,
                                 onOpenLyrics = { navController.navigate("lyrics") },
+                                onOpenQueue = { navController.navigate("queue") },
                                 onOpenSettings = { navController.navigate("settings") },
                             )
                         }
@@ -163,9 +166,13 @@ class MainActivity : ComponentActivity() {
                             LyricsScreen(
                                 state = ui,
                                 backdrop = backdrop,
+                                showTranslation = app.showTranslation,
                                 onBack = { navController.popBackStack() },
                                 onSeek = { vm.seekTo(it) },
                             )
+                        }
+                        composable("queue") {
+                            QueueScreen(vm = vm, onBack = { navController.popBackStack() })
                         }
                         composable("settings") {
                             SettingsScreen(
