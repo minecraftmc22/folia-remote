@@ -52,6 +52,9 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 - 控制：`{type: toggle|play|pause|next|previous|seek|setVolume}` 经 WS（或 `POST /api/command`）
 - 电脑端窗口：`{type:"window", clickThrough?, alwaysOnTop?}` 改电脑上 Folia 主窗口的穿透 / 置顶；电脑端执行完回一条 `kind=window {available, clickThrough, alwaysOnTop}`（`available:false` 表示这版模组碰不到窗口，手机就不显示那两个按钮）。两个开关由 Folia 自己维护（托盘勾选、穿透时的边缘解锁热区、壁纸模式下拒绝穿透），所以手机显示的一律是电脑端回的真值
 - 播放列表：`{type:"queue"}` 要队列 → 电脑端回一条 `kind=queue`（`items[{i,t,a,r}]` + `length/currentIndex/queueKind`，最多 500 条）；`{type:"playItem", index, ref}` 点歌
+- 局域网发现：手机往 UDP **47823** 广播 `{"folia":"remote.discover","v":1}`，电脑端只回给发信人一条
+  `{"folia":"remote.announce","name","host","port","version","devices","needsCode":true}`；
+  announce 里没有任何 token 或配对码——发现只解决「在哪儿」，配对仍然要码
 - 封面：`GET /api/cover?token=&url=` 由电脑端代理
 - 手机端三行：`state`/`position` 消息里的 `phone: {title, artist, album}`，由电脑端用片段引擎渲染；为 `null` 时手机用歌曲原本的三行
 - 配置：`GET /api/settings` 读当前 SMTC 编排与选项，`POST /api/settings {layout?, options?}` 提交补丁（由电脑端校验落盘后回推 `kind=config`）
