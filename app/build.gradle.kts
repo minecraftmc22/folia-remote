@@ -29,6 +29,9 @@ android {
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS")
                 keyPassword = System.getenv("KEY_PASSWORD")
+                // 仓库里那份是 PKCS12（.p12）；如果以后换成 JKS secret，由 workflow 传 KEYSTORE_TYPE 指定。
+                // 不指定就让 JDK 用自己的默认类型，别硬编码——硬编码一种会因为另一种格式直接构建失败。
+                System.getenv("KEYSTORE_TYPE")?.let { storeType = it }
             }
         }
     }

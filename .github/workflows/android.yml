@@ -38,14 +38,32 @@ jobs:
         with:
           gradle-version: '9.7.1'
 
-      - name: Decode signing keystore (optional)
-        if: ${{ env.KEYSTORE_B64 != '' }}
+      # 签名：有 KEYSTORE_BASE64 secret 时用 secret（更安全），没有就用仓库里这份固定 keystore。
+      # 一定要有固定的密钥：debug 签名是每台机器/每次构建随机生成的，签名一变，
+      # 手机上既不能覆盖安装，App 内的「下载并安装」也会被系统拒装。
+      - name: Configure signing
+        shell: bash
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/app/release.jks"
-          echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/app/release.jks" >> "$GITHUB_ENV"
-          echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
-          echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> "$GITHUB_ENV"
-          echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
+          set -euo pipefail
+          if [ -n "${KEYSTORE_B64}" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/app/release.keystore"
+            echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/app/release.keystore" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
+            # JKS 文件头是 feedfeed，其余按 PKCS12 处理。
+            if [ "$(od -An -tx1 -N4 "$GITHUB_WORKSPACE/app/release.keystore" | tr -d ' \n')" = "feedfeed" ]; then
+              echo "KEYSTORE_TYPE=JKS" >> "$GITHUB_ENV"
+            else
+              echo "KEYSTORE_TYPE=PKCS12" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/keystore/folia-remote.p12" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=folia-remote" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=folia-remote" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=folia-remote" >> "$GITHUB_ENV"
+            echo "KEYSTORE_TYPE=PKCS12" >> "$GITHUB_ENV"
+          fi
 
       - name: Build release APK
         shell: bash
@@ -100,8 +118,10 @@ jobs:
             （电脑端面板里的整页叫「JES」，在里面打开手机遥控服务）。
 
             ## 安装
-            下载下面的 APK 直接安装。**升级请装同一个签名来源的包**（覆盖安装要求签名一致）；
-            签名不同时系统会拒装，App 里的自动更新也会明确告诉你原因。
+            下载下面的 APK 直接安装；也可以在 App 里 设置 → 更新 → 检查更新，下载完自动拉起安装器。
+            **从 1.3.0 起改用仓库内固定的签名密钥**（`keystore/folia-remote.p12`），
+            所以从这一版开始可以覆盖安装、也能用自动更新。装 1.3.0 时如果提示签名不一致，
+            说明手机上那一版是旧的随机 debug 签名，卸载旧版装这一次即可，之后不用再卸。
 
             ## 这一版（1.3.0）
             - 设置 →「更新」：新增「检查更新」按钮与「自动检测更新」开关

@@ -11,3 +11,6 @@ local.properties
 app/build/
 app/release.jks
 *.jks
+# 仓库里这份 p12 是「没配 KEYSTORE_BASE64 时的固定签名密钥」，故意提交：
+# 签名稳定才能覆盖安装、才能用 App 内的自动更新。
+!keystore/folia-remote.p12

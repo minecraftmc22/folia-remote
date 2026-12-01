@@ -21,7 +21,10 @@
 
 GitHub Action 会自动构建：push 到 `main` 或打 `v*` tag 或手动触发（workflow_dispatch）。产物 APK 在 Actions 的 artifacts 里；tag 触发时附到 GitHub Release。
 
-签名：默认用 debug keystore 签 release 包（可直接安装）。配置以下 Repository Secrets 可切到正式签名：`KEYSTORE_BASE64`（keystore 文件 base64）、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。
+签名：默认用仓库里固定的 `keystore/folia-remote.p12`（PKCS12，别名与口令都是 `folia-remote`）签 release 包。
+**必须是固定密钥**——debug 签名由每台机器随机生成，签名一变，手机上就既不能覆盖安装，App 内的「下载并安装」也会被系统拒装。
+配置以下 Repository Secrets 可切到自己的密钥（优先于仓库里那份）：`KEYSTORE_BASE64`（keystore 文件 base64）、
+`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`；keystore 格式会自动识别 JKS / PKCS12。
 
 本地构建需要 JDK 17 + Android SDK（compileSdk 37）：
 
