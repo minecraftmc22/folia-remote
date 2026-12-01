@@ -65,6 +65,13 @@ jobs:
           fi
           exit "$rc"
 
+      - name: Upload build log (always, for debugging)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build-output.log
+
       - name: Locate APK
         id: apk
         shell: bash
