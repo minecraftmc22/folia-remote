@@ -98,6 +98,25 @@ data class CommandMessage(
     val index: Int? = null,
     /** `playItem` 用：那一行当时的歌曲句柄（电脑端据此判断队列有没有变）。 */
     val ref: String? = null,
+    /** `window` 用：电脑端主窗口是否鼠标穿透。 */
+    val clickThrough: Boolean? = null,
+    /** `window` 用：电脑端主窗口是否置顶。 */
+    val alwaysOnTop: Boolean? = null,
+)
+
+/**
+ * 电脑端主窗口的两个开关（`kind` 固定是 "window"）。
+ *
+ * `available` 是电脑端模组能否碰到宿主窗口：老版本模组、浏览器里跑的 Folia、或者宿主没暴露
+ * 窗口桥时是 false，手机端据此把两个按钮藏起来，而不是给了按钮点下去没反应。
+ */
+@Serializable
+data class WindowMessage(
+    val kind: String = "window",
+    val available: Boolean = false,
+    val clickThrough: Boolean = false,
+    val alwaysOnTop: Boolean = false,
+    val at: Long = 0L,
 )
 
 /** 电脑端推来的播放队列（`kind` 固定是 "queue"）。 */
@@ -254,6 +273,7 @@ sealed interface ServerEvent {
     data class Playback(val message: StateMessage) : ServerEvent
     data class Config(val config: ConfigMessage) : ServerEvent
     data class Queue(val queue: QueueMessage) : ServerEvent
+    data class Window(val window: WindowMessage) : ServerEvent
     data class Revoked(val reason: String) : ServerEvent
     data object Unknown : ServerEvent
 }
@@ -265,6 +285,8 @@ fun parseServerEvent(text: String): ServerEvent = try {
         "config" -> ServerEvent.Config(RemoteJson.decodeFromString<ConfigMessage>(text))
         // 队列必须单独分流：拿它当全量 state 解析会把正在播放的歌清掉。
         "queue" -> ServerEvent.Queue(RemoteJson.decodeFromString<QueueMessage>(text))
+        // 电脑端窗口的两个开关：只带两个布尔值，也不能当 state 解析（会把歌曲清空）。
+        "window" -> ServerEvent.Window(RemoteJson.decodeFromString<WindowMessage>(text))
         "revoked" -> ServerEvent.Revoked((root["reason"] as? JsonPrimitive)?.contentOrNull ?: "revoked")
         else -> {
             val message = parseStateMessage(text)

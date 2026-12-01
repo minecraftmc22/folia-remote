@@ -1,7 +1,12 @@
 package com.minecraftmc22.foliaremote.ui.player
 
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -25,7 +30,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
@@ -509,7 +516,14 @@ private fun Controls(
         Modifier.glassCapsule(backdrop, alpha = 0.16f)
             .padding(horizontal = if (compact) 10.dp else 16.dp, vertical = if (compact) 2.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
+        // 窗口开关一出现，这条会宽出两颗按钮：把间距收紧，窄屏竖屏（360dp 这类）才不会顶出胶囊。
+        horizontalArrangement = Arrangement.spacedBy(
+            when {
+                state.windowControl -> 4.dp
+                compact -> 6.dp
+                else -> 10.dp
+            },
+        ),
     ) {
         // 播放列表入口：放在最左边，和「上一首」隔开一点，免得想切歌点成了列表。
         if (onOpenQueue != null) {
@@ -549,6 +563,57 @@ private fun Controls(
                 modifier = Modifier.size(if (compact) 26.dp else 32.dp),
             )
         }
+        // 电脑端窗口的两个开关，放在控制条最右边：与「切歌」隔开，免得手滑把窗口点没了。
+        // 老模组 / 浏览器里跑的 Folia 碰不到宿主窗口，这时一个都不显示。
+        if (state.windowControl) {
+            WindowToggle(
+                icon = Icons.Filled.Mouse,
+                label = if (state.clickThrough) "关闭穿透" else "穿透",
+                active = state.clickThrough,
+                compact = compact,
+                onClick = { vm.setClickThrough(!state.clickThrough) },
+            )
+            // 「置顶」只在穿透打开时出现：穿透后窗口点不到，它的用处就是把窗口钉在最上面看。
+            AnimatedVisibility(
+                visible = state.clickThrough,
+                enter = fadeIn() + expandHorizontally(),
+                exit = fadeOut() + shrinkHorizontally(),
+            ) {
+                WindowToggle(
+                    icon = Icons.Filled.PushPin,
+                    label = if (state.alwaysOnTop) "取消置顶" else "置顶",
+                    active = state.alwaysOnTop,
+                    compact = compact,
+                    onClick = { vm.setAlwaysOnTop(!state.alwaysOnTop) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 控制条右侧的窗口开关（穿透 / 置顶）。打开时染成主题里的「在线」绿，和播放控制的白区分开：
+ * 这两个按钮改的是电脑上的窗口，不是当前这首歌。
+ */
+@Composable
+private fun WindowToggle(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        // 比播放控制那几颗小一号：竖屏 360dp 上「穿透 + 置顶」两颗并排才放得下。
+        modifier = Modifier.size(if (compact) 34.dp else 36.dp),
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (active) Color(0xFF7EE2A8) else Color.White.copy(alpha = 0.55f),
+            modifier = Modifier.size(if (compact) 19.dp else 20.dp),
+        )
     }
 }
 

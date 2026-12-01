@@ -56,6 +56,12 @@ data class PlayerUiState(
     val phone: PhoneLinesDto? = null,
     /** 手机通知/锁屏是否显示封面（来自电脑端的手机端设置）。 */
     val phoneArtwork: Boolean = true,
+    /** 电脑端主窗口现在是不是鼠标穿透（手机上的「穿透」按钮）。 */
+    val clickThrough: Boolean = false,
+    /** 电脑端主窗口现在是不是置顶（穿透打开后才会出现的「置顶」按钮）。 */
+    val alwaysOnTop: Boolean = false,
+    /** 电脑端能不能改这两个开关：老模组、浏览器里跑的 Folia、宿主没暴露窗口桥时是 false。 */
+    val windowControl: Boolean = false,
 )
 
 /** 设置页/关于页要用的一次性提示（配对失败、被电脑端撤销等）。 */
@@ -279,6 +285,12 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                 updateMediaSession()
             }
             is ServerEvent.Queue -> _queue.value = event.queue
+            // 电脑端主窗口的穿透 / 置顶：以电脑端回的真值为准（它可能拒绝，Wayland 下置顶也会被忽略）。
+            is ServerEvent.Window -> _ui.value = _ui.value.copy(
+                windowControl = event.window.available,
+                clickThrough = event.window.clickThrough,
+                alwaysOnTop = event.window.alwaysOnTop,
+            )
             is ServerEvent.Revoked -> onRevoked(event.reason)
             ServerEvent.Unknown -> Unit
         }
@@ -480,6 +492,35 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun playPause() = sendCommand(if (_ui.value.playing) "pause" else "toggle")
+
+    /**
+     * 「穿透」：让电脑端主窗口鼠标穿透——桌面上还看得见，但点不到，鼠标事件落到下面的窗口上。
+     *
+     * 先本地翻一下让按钮立刻亮；电脑端执行完会推回真值（壁纸模式下宿主会拒绝穿透，
+     * 那时按钮会自己弹回去，不会出现「手机上亮着、电脑上其实没穿」）。
+     */
+    fun setClickThrough(enabled: Boolean) {
+        if (!_ui.value.windowControl) return
+        _ui.value = _ui.value.copy(
+            clickThrough = enabled,
+            // 退出穿透时顺手取消置顶：置顶按钮只在穿透期间出现，留着它就是「关不掉的置顶」。
+            alwaysOnTop = if (enabled) _ui.value.alwaysOnTop else false,
+        )
+        repository.sendCommand(
+            CommandMessage(
+                type = "window",
+                clickThrough = enabled,
+                alwaysOnTop = if (enabled) null else false,
+            )
+        )
+    }
+
+    /** 「置顶」：电脑端主窗口保持在其他窗口之上（穿透期间才用得上）。 */
+    fun setAlwaysOnTop(enabled: Boolean) {
+        if (!_ui.value.windowControl) return
+        _ui.value = _ui.value.copy(alwaysOnTop = enabled)
+        repository.sendCommand(CommandMessage(type = "window", alwaysOnTop = enabled))
+    }
 
     /**
      * 向电脑端要一份播放队列。打开「播放列表」页时调一次；
