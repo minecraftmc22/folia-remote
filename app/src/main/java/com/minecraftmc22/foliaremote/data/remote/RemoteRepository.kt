@@ -59,6 +59,12 @@ class RemoteRepository(
     private var deviceName = "Folia 遥控"
     private var manualStop = false
     private var backoffMs = 1000L
+    /**
+     * 连接代号。每次 connect/disconnect/openOnce 都自增；回调里比对代号，
+     * 就能把旧 socket 迟到的 onFailure / onClosed 全部丢掉——否则 connect() 取消旧连接时
+     * 那句 "Socket closed" 会把新连接的状态覆盖成「连接失败」，还会多排一次重连。
+     */
+    private var connectionGeneration = 0
 
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError
@@ -119,11 +125,17 @@ class RemoteRepository(
     fun connect() {
         manualStop = false
         reconnectJob?.cancel()
+        reconnectJob = null
+        // 先让旧连接的所有回调失效，再取消它，避免它的收尾回调干扰新连接。
+        connectionGeneration += 1
+        webSocket?.cancel()
+        webSocket = null
         if (token.isBlank() || host.isBlank()) {
             onConnection(ConnectionState.Error("未配对"))
             return
         }
         backoffMs = 1000L
+        onConnection(ConnectionState.Connecting)
         openOnce()
     }
 
@@ -144,19 +156,24 @@ class RemoteRepository(
 
     /** 同步建连；断开/失败由回调安排重连。 */
     private fun openOnce() {
+        val generation = ++connectionGeneration
         val request = Request.Builder().url(wsUrl()).build()
         val listener = object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
+                if (generation != connectionGeneration) return
                 backoffMs = 1000L
                 _lastError.value = null
                 onConnection(ConnectionState.Connected(host, port))
                 fetchSnapshot()
             }
             override fun onMessage(ws: WebSocket, text: String) {
+                if (generation != connectionGeneration) return
                 parseStateMessage(text)?.let(onState)
             }
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                if (generation != connectionGeneration) return
                 Log.w(TAG, "ws failure", t)
+                if (webSocket === ws) webSocket = null
                 if (!manualStop) {
                     _lastError.value = t.message ?: "连接失败"
                     onConnection(ConnectionState.Error(t.message ?: "连接失败"))
@@ -164,6 +181,8 @@ class RemoteRepository(
                 }
             }
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                if (generation != connectionGeneration) return
+                if (webSocket === ws) webSocket = null
                 if (!manualStop) {
                     onConnection(ConnectionState.Disconnected)
                     scheduleReconnect()
@@ -191,21 +210,19 @@ class RemoteRepository(
     /** 发送控制命令。 */
     fun sendCommand(command: CommandMessage) {
         scope.launch(Dispatchers.IO) {
-            val ws = webSocket
-            if (ws != null) {
-                ws.send(encodeCommand(command))
-            } else {
-                // WS 不可用时退到 HTTP。
-                val body = RemoteJson.encodeToString(command).toRequestBody("application/json".toMediaType())
-                val request = Request.Builder()
-                    .url("$baseUrl/api/command?token=$token")
-                    .post(body)
-                    .build()
-                try {
-                    client.newCall(request).execute().use { }
-                } catch (e: Exception) {
-                    Log.w(TAG, "command http failed", e)
-                }
+            val text = encodeCommand(command)
+            // WS 存在不代表还能写：已经关闭/正在关闭时 send 会返回 false，这时退回 HTTP。
+            val sent = webSocket?.send(text) ?: false
+            if (sent) return@launch
+            val body = RemoteJson.encodeToString(command).toRequestBody("application/json".toMediaType())
+            val request = Request.Builder()
+                .url("$baseUrl/api/command?token=$token")
+                .post(body)
+                .build()
+            try {
+                client.newCall(request).execute().use { }
+            } catch (e: Exception) {
+                Log.w(TAG, "command http failed", e)
             }
         }
     }
@@ -219,6 +236,7 @@ class RemoteRepository(
         manualStop = true
         reconnectJob?.cancel()
         reconnectJob = null
+        connectionGeneration += 1
         webSocket?.close(1000, "bye")
         webSocket = null
         onConnection(ConnectionState.Disconnected)

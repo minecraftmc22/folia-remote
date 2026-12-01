@@ -119,8 +119,12 @@ private fun LyricLine(line: LineDto, active: Boolean, position: Double, modifier
 
 /** 逐词高亮：当前时间落在词的 [startTime, endTime] 内则该词高亮。 */
 private fun buildLyricText(line: LineDto, active: Boolean, position: Double): AnnotatedString = buildAnnotatedString {
-    if (!active || line.words.isEmpty()) {
-        append(line.words.joinToString("") { it.text })
+    val joined = line.words.joinToString("") { it.text }
+    // 整行原文优先：西文歌词的词不带空格，只有 fullText 里有；词与整行对不上时也退回整行。
+    val full = line.fullText.ifBlank { joined }
+    val highlightable = active && line.words.size > 1 && joined == full
+    if (!highlightable) {
+        append(full)
         return@buildAnnotatedString
     }
     line.words.forEach { word ->

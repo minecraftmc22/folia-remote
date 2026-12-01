@@ -16,18 +16,26 @@ GitHub Action 会自动构建：push 到 `main` 或打 `v*` tag 或手动触发�
 
 签名：默认用 debug keystore 签 release 包（可直接安装）。配置以下 Repository Secrets 可切到正式签名：`KEYSTORE_BASE64`（keystore 文件 base64）、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。
 
-本地构建需要 JDK 17 + Android SDK（compileSdk 35）：
+本地构建需要 JDK 17 + Android SDK（compileSdk 37）：
 
 ```bash
 gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper）
 ```
+
+## 常见问题
+
+- **扫码没反应 / 扫出来配不上**：模组必须是 **v1.4.1+**。旧版的二维码生成器把格式信息（format info）的位序写反了，矩阵结构看着正常，但所有解码器都判它无效——手机自然扫不出来。配对码只有 90 秒，过期后电脑端会自动换一张新码。
+- **一直显示「未在播放」**：App **v1.0.1+** 已修复。旧版把电脑端每秒推送的进度包（`kind=position`，只带进度和播放状态）当成全量状态，于是每秒都会把歌曲、封面、歌词清空一次。现在进度包只更新进度，歌曲信息由 `kind=state` 维护。
+- **连不上电脑**：电脑上可能有多张网卡，主地址不一定是真实局域网。电脑端面板会列出「其他网卡地址」，用手动输入换一个即可（Hyper-V / VMware / Tailscale 这类虚拟网卡手机连不上）。
+- **歌词是空的**：确认电脑端 Folia 里这首歌本身有歌词；逐词高亮需要歌词带词时间戳。
 
 ## 通信协议
 
 见 `Just-Enough-Setting` 模组的 `remote/` 目录。简要：
 
 - 配对：`POST /api/pair {code, deviceName}` → `{token}`
-- 状态：WebSocket `/ws?token=` 推 `state`/`position`/`lyrics`；`GET /api/snapshot` 拉全量
+- 状态：WebSocket `/ws?token=` 推两种包——`kind=state` 是全量（歌曲/时长/封面/歌词），`kind=position` 只有 `position` + `state`；`GET /api/snapshot` 拉全量快照
+- 歌词：`state` 里带 `lyrics[]`，每行有 `fullText`（整行原文）与 `words[]`（逐词时间戳）
 - 控制：`{type: toggle|play|pause|next|previous|seek|setVolume}` 经 WS（或 `POST /api/command`）
 - 封面：`GET /api/cover?token=&url=` 由电脑端代理
 

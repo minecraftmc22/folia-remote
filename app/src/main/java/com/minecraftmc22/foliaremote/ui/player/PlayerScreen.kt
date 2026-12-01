@@ -26,6 +26,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.minecraftmc22.foliaremote.data.remote.ConnectionState
 import com.minecraftmc22.foliaremote.ui.theme.glassCapsule
 import com.minecraftmc22.foliaremote.ui.theme.glassSurface
 import com.minecraftmc22.foliaremote.vm.PlayerUiState
@@ -54,13 +58,22 @@ private fun fmt(sec: Double): String {
  * 背景内容必须先画，再画玻璃控件——drawBackdrop 会把背景录进去。
  */
 @Composable
-fun PlayerScreen(vm: RemoteViewModel, backdrop: LayerBackdrop, state: PlayerUiState, onOpenLyrics: () -> Unit) {
+fun PlayerScreen(
+    vm: RemoteViewModel,
+    backdrop: LayerBackdrop,
+    state: PlayerUiState,
+    onOpenLyrics: () -> Unit,
+    onUnpair: () -> Unit,
+) {
+    // 封面优先用 ViewModel 经电脑端代理下载好的位图（失败时退回代理 URL，再退回原始 URL）。
+    val coverModel: Any? = state.coverBitmap ?: state.coverProxyUrl ?: state.coverUrl
+
     Box(Modifier.fillMaxSize()) {
         // 背景层：封面大图 + 渐变遮罩（被 layerBackdrop 记录进 glass 效果）。
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
-            if (state.coverUrl != null) {
+            if (coverModel != null) {
                 AsyncImage(
-                    model = state.coverUrl,
+                    model = coverModel,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -81,7 +94,8 @@ fun PlayerScreen(vm: RemoteViewModel, backdrop: LayerBackdrop, state: PlayerUiSt
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Spacer(Modifier.height(12.dp))
+            ConnectionBadge(state.connection, backdrop)
+            Spacer(Modifier.height(4.dp))
             // 封面
             Box(
                 Modifier.glassSurface(backdrop, RoundedCornerShape(28.dp), alpha = 0.06f)
@@ -89,9 +103,9 @@ fun PlayerScreen(vm: RemoteViewModel, backdrop: LayerBackdrop, state: PlayerUiSt
                     .size(240.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (state.coverUrl != null) {
+                if (coverModel != null) {
                     AsyncImage(
-                        model = state.coverUrl,
+                        model = coverModel,
                         contentDescription = "专辑封面",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)),
@@ -109,7 +123,7 @@ fun PlayerScreen(vm: RemoteViewModel, backdrop: LayerBackdrop, state: PlayerUiSt
             // 歌曲信息
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    state.song?.title ?: "未在播放",
+                    state.song?.title?.ifBlank { null } ?: "未在播放",
                     style = MaterialTheme.typography.headlineSmall,
                     color = Color.White,
                     textAlign = TextAlign.Center,
@@ -122,23 +136,37 @@ fun PlayerScreen(vm: RemoteViewModel, backdrop: LayerBackdrop, state: PlayerUiSt
                 )
             }
 
-            // 进度条
+            // 进度条：拖动时只改本地值，松手才发一次 seek，避免拖一次发几十条命令。
+            var dragging by remember { mutableStateOf<Float?>(null) }
+            val live = if (state.durationSec > 0) {
+                (state.positionSec / state.durationSec).toFloat().coerceIn(0f, 1f)
+            } else 0f
+            val animated by animateFloatAsState(targetValue = live, label = "progress")
+            val shown = dragging ?: animated
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val progress by animateFloatAsState(
-                    targetValue = if (state.durationSec > 0) (state.positionSec / state.durationSec).toFloat().coerceIn(0f, 1f) else 0f,
-                    label = "progress",
-                )
                 Slider(
-                    value = progress,
-                    onValueChange = { newProgress ->
-                        val target = newProgress.toDouble() * state.durationSec
-                        vm.sendCommand("seek", target)
+                    value = shown,
+                    onValueChange = { dragging = it },
+                    onValueChangeFinished = {
+                        val target = dragging
+                        dragging = null
+                        if (target != null && state.durationSec > 0) {
+                            vm.sendCommand("seek", target.toDouble() * state.durationSec)
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(fmt(state.positionSec), color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
-                    Text(fmt(state.durationSec), color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        fmt(shown.toDouble() * state.durationSec),
+                        color = Color.White.copy(alpha = 0.75f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        fmt(state.durationSec),
+                        color = Color.White.copy(alpha = 0.75f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
 
@@ -171,6 +199,31 @@ fun PlayerScreen(vm: RemoteViewModel, backdrop: LayerBackdrop, state: PlayerUiSt
                     .clickable { onOpenLyrics() }
                     .padding(horizontal = 18.dp, vertical = 8.dp),
             )
+
+            Text(
+                "重新配对",
+                color = Color.White.copy(alpha = 0.55f),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.clickable { onUnpair() }.padding(4.dp),
+            )
         }
     }
+}
+
+/** 顶部连接状态：区分「没连上」和「没在播放」，排查时一眼能看出来。 */
+@Composable
+private fun ConnectionBadge(connection: ConnectionState, backdrop: LayerBackdrop) {
+    val (text, color) = when (connection) {
+        is ConnectionState.Connected -> "已连接 ${connection.host}:${connection.port}" to Color(0xFF7EE2A8)
+        is ConnectionState.Connecting -> "正在连接…" to Color(0xFFFFD180)
+        is ConnectionState.Error -> "连接失败：${connection.message}" to Color(0xFFFF8A80)
+        ConnectionState.Disconnected -> "未连接" to Color.White.copy(alpha = 0.55f)
+    }
+    Text(
+        text,
+        color = color,
+        style = MaterialTheme.typography.labelSmall,
+        modifier = Modifier.glassCapsule(backdrop, alpha = 0.10f)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+    )
 }

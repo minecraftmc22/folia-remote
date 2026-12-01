@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,6 +44,9 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission(),
     ) { /* 用户拒绝也不影响核心功能 */ }
 
+    /** 深链配对参数用状态存：App 已经在前台时从外部扫码进来，onNewIntent 也要能触发配对。 */
+    private val deepLinkState = mutableStateOf<Triple<String, Int, String>?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -54,7 +58,7 @@ class MainActivity : ComponentActivity() {
         }
 
         // 解析 fmp:// 扫码深链。
-        val deepLink = intent?.data?.let(::parseDeepLink)
+        deepLinkState.value = intent?.data?.let(::parseDeepLink)
 
         setContent {
             MaterialTheme {
@@ -63,12 +67,14 @@ class MainActivity : ComponentActivity() {
                 val isPaired by vm.isPaired.collectAsStateWithLifecycle()
                 val navController = rememberNavController()
                 val backdrop = rememberPageBackdrop()
+                val deepLink by deepLinkState
 
                 // 深链进来时自动配对。
                 LaunchedEffect(deepLink) {
                     if (deepLink != null) {
                         val (host, port, code) = deepLink
                         val result = vm.pair(host, port, code, "Folia 遥控")
+                        deepLinkState.value = null
                         if (result.isSuccess) {
                             navController.navigate("player") { popUpTo("pair") { inclusive = true } }
                         } else {
@@ -80,7 +86,7 @@ class MainActivity : ComponentActivity() {
                 // 已配对（含 App 重启后从 DataStore 恢复）时自动进播放页。
                 // isPaired 是异步读出来的，首帧可能还是 false，所以这里补一次跳转。
                 LaunchedEffect(isPaired) {
-                    if (isPaired && deepLink == null) {
+                    if (isPaired && deepLink == null && navController.currentDestination?.route != "player") {
                         navController.navigate("player") { popUpTo("pair") { inclusive = true } }
                     }
                 }
@@ -92,7 +98,16 @@ class MainActivity : ComponentActivity() {
                         PairScreen(vm, onPaired = { navController.navigate("player") { popUpTo("pair") { inclusive = true } } })
                     }
                     composable("player") {
-                        PlayerScreen(vm, backdrop, ui, onOpenLyrics = { navController.navigate("lyrics") })
+                        PlayerScreen(
+                            vm = vm,
+                            backdrop = backdrop,
+                            state = ui,
+                            onOpenLyrics = { navController.navigate("lyrics") },
+                            onUnpair = {
+                                vm.disconnect()
+                                navController.navigate("pair") { popUpTo("player") { inclusive = true } }
+                            },
+                        )
                     }
                     composable("lyrics") {
                         LyricsScreen(ui, backdrop, onBack = { navController.popBackStack() })
@@ -118,6 +133,8 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // App 已经在前台时又扫了一张码：更新状态，让上面的 LaunchedEffect 重新配对。
+        deepLinkState.value = intent.data?.let(::parseDeepLink)
     }
 
     private fun parseDeepLink(uri: Uri): Triple<String, Int, String>? = try {

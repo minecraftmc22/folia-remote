@@ -11,6 +11,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,11 +44,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import com.minecraftmc22.foliaremote.vm.RemoteViewModel
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.launch
 
 /** 配对页：扫码 / 手动输入两个 tab。 */
@@ -89,14 +94,24 @@ fun PairScreen(vm: RemoteViewModel, onPaired: () -> Unit) {
     }
 }
 
-/** 解析 fmp://host:port/code 深链。 */
-private fun parsePairUri(uri: String): Triple<String, Int, String>? = try {
-    val withoutScheme = uri.removePrefix("fmp://")
-    val hostPortCode = withoutScheme.split("/")
-    if (hostPortCode.size < 2) return null
-    val hostPort = hostPortCode[0].split(":")
-    if (hostPort.size < 2) return null
-    Triple(hostPort[0], hostPort[1].toInt(), hostPortCode[1])
+/** 解析 fmp://host:port/code；也接受直接扫到 host:port/code 或带其他 scheme 的文本。 */
+private fun parsePairUri(raw: String): Triple<String, Int, String>? = try {
+    var text = raw.trim()
+    when {
+        text.startsWith("fmp://", ignoreCase = true) -> text = text.substring(6)
+        text.contains("://") -> text = text.substringAfter("://")
+    }
+    val slash = text.indexOf('/')
+    if (slash <= 0) return null
+    val hostPort = text.substring(0, slash)
+    val tail = text.substring(slash + 1)
+    val colon = hostPort.lastIndexOf(':')
+    if (colon <= 0) return null
+    val host = hostPort.substring(0, colon).trim()
+    val port = hostPort.substring(colon + 1).trim().toIntOrNull() ?: return null
+    val code = tail.takeWhile { it.isDigit() }.take(6)
+    if (host.isEmpty() || port !in 1..65535 || code.length != 6) return null
+    Triple(host, port, code)
 } catch (_: Exception) {
     null
 }
@@ -104,15 +119,18 @@ private fun parsePairUri(uri: String): Triple<String, Int, String>? = try {
 @Composable
 private fun ScanTab(vm: RemoteViewModel, onPaired: () -> Unit) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    var hasCamera by remember { mutableStateOf(false) }
+    var hasCamera by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasCamera = granted
     }
-    DisposableEffect(Unit) {
-        hasCamera = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    LaunchedEffect(Unit) {
         if (!hasCamera) launcher.launch(Manifest.permission.CAMERA)
-        onDispose {}
     }
 
     if (!hasCamera) {
@@ -124,64 +142,102 @@ private fun ScanTab(vm: RemoteViewModel, onPaired: () -> Unit) {
         return
     }
 
-    var scanned by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().height(280.dp)) {
+    var busy by remember { mutableStateOf(false) }
+    // 成像线程与 ML Kit 的生命周期跟随这个页面：离开时必须解绑相机、关掉扫描器，否则相机会一直被占用。
+    val handled = remember { AtomicBoolean(false) }
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    val scanner = remember {
+        BarcodeScanning.getClient(
+            BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build(),
+        )
+    }
+    val providerFuture = remember { ProcessCameraProvider.getInstance(context) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            handled.set(true)
+            try { providerFuture.get().unbindAll() } catch (_: Exception) { /* 尚未就绪 */ }
+            try { scanner.close() } catch (_: Exception) { /* noop */ }
+            executor.shutdown()
+        }
+    }
+
+    Box(Modifier.fillMaxWidth().height(300.dp)) {
         AndroidView({ ctx ->
             PreviewView(ctx).also { previewView ->
-                val executor = Executors.newSingleThreadExecutor()
-                val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                cameraProviderFuture.addListener({
+                previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
+                providerFuture.addListener({
                     try {
-                        val provider = cameraProviderFuture.get()
+                        val provider = providerFuture.get()
+                        if (!provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+                            Toast.makeText(ctx, "没有可用的后置摄像头，请改用手动输入", Toast.LENGTH_LONG).show()
+                            return@addListener
+                        }
                         val preview = Preview.Builder().build().also {
                             it.setSurfaceProvider(previewView.surfaceProvider)
                         }
-                        val analyzer = ImageAnalysis.Builder()
+                        val analysis = ImageAnalysis.Builder()
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                             .build()
-                        val scanner = BarcodeScanning.getClient()
-                        analyzer.setAnalyzer(executor) { imageProxy ->
+                        analysis.setAnalyzer(executor) { imageProxy ->
                             @Suppress("UnsafeOptInUsageError")
                             val mediaImage = imageProxy.image
-                            if (mediaImage != null) {
-                                val input = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-                                scanner.process(input)
-                                    .addOnSuccessListener { barcodes ->
-                                        for (barcode in barcodes) {
-                                            val value = barcode.rawValue ?: continue
-                                            val parsed = parsePairUri(value)
-                                            if (parsed != null && !scanned) {
-                                                scanned = true
-                                                val (host, port, code) = parsed
-                                                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                                    scope.launch {
-                                                        val result = vm.pair(host, port, code, "Folia 遥控")
-                                                        if (result.isSuccess) onPaired()
-                                                        else Toast.makeText(context, "配对失败：${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
-                                                    }
-                                                }
-                                                break
-                                            }
+                            if (mediaImage == null) {
+                                imageProxy.close()
+                                return@setAnalyzer
+                            }
+                            val input = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+                            scanner.process(input)
+                                .addOnSuccessListener { barcodes ->
+                                    if (busy || handled.get()) return@addOnSuccessListener
+                                    val parsed = barcodes.firstNotNullOfOrNull { barcode ->
+                                        barcode.rawValue?.let { parsePairUri(it) }
+                                    }
+                                    if (parsed == null) return@addOnSuccessListener
+                                    // 同一帧里可能识别出多个码：只让第一个真正发起配对。
+                                    if (!handled.compareAndSet(false, true)) return@addOnSuccessListener
+                                    val (host, port, code) = parsed
+                                    scope.launch {
+                                        busy = true
+                                        val result = vm.pair(host, port, code, "Folia 遥控")
+                                        busy = false
+                                        if (result.isSuccess) {
+                                            onPaired()
+                                        } else {
+                                            // 配对失败（码过期/不同局域网）时允许继续扫，不用退出页面。
+                                            handled.set(false)
+                                            Toast.makeText(
+                                                context,
+                                                "配对失败：${result.exceptionOrNull()?.message}",
+                                                Toast.LENGTH_LONG,
+                                            ).show()
                                         }
                                     }
-                                    .addOnCompleteListener { imageProxy.close() }
-                            } else {
-                                imageProxy.close()
-                            }
+                                }
+                                .addOnCompleteListener { imageProxy.close() }
                         }
                         provider.unbindAll()
                         provider.bindToLifecycle(
-                            ctx as androidx.lifecycle.LifecycleOwner,
+                            lifecycleOwner,
                             CameraSelector.DEFAULT_BACK_CAMERA,
-                            preview, analyzer,
+                            preview, analysis,
                         )
                     } catch (e: Exception) {
                         Log.w("PairScreen", "camera bind failed", e)
-                        Toast.makeText(ctx, "相机启动失败，请改用手动输入", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, "相机启动失败，请改用手动输入", Toast.LENGTH_LONG).show()
                     }
                 }, ContextCompat.getMainExecutor(ctx))
             }
         }, modifier = Modifier.fillMaxSize())
+
+        if (busy) {
+            Box(
+                Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0x88000000)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("配对中…", color = androidx.compose.ui.graphics.Color.White)
+            }
+        }
     }
     Text("把电脑端显示的二维码放进取景框", style = MaterialTheme.typography.bodySmall)
 }

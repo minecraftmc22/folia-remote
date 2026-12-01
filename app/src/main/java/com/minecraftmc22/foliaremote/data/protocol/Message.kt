@@ -30,11 +30,12 @@ data class WordDto(
     @SerialName("endTime") val endTime: Double = 0.0,
 )
 
-/** 一行歌词。 */
+/** 一行歌词。`fullText` 是整行原文（可能带空格），`words` 用于逐词高亮。 */
 @Serializable
 data class LineDto(
     @SerialName("startTime") val startTime: Double = 0.0,
     @SerialName("endTime") val endTime: Double = 0.0,
+    @SerialName("fullText") val fullText: String = "",
     val words: List<WordDto> = emptyList(),
 )
 
