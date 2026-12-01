@@ -48,7 +48,19 @@ jobs:
           echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
 
       - name: Build release APK
-        run: gradle assembleRelease --no-daemon
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle assembleRelease --no-daemon 2>&1 | tee build-output.log
+          rc=${PIPESTATUS[0]}
+          # 把失败日志写进 job summary，便于无 admin 权限时排查。
+          if [ "$rc" -ne 0 ]; then
+            echo "### Gradle 构建失败日志" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 150 build-output.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
 
       - name: Locate APK
         id: apk
