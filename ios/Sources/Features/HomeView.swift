@@ -172,7 +172,7 @@ struct ConnectionBadge: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle()
-                .fill(session.connection == .connected ? Theme.accent : (session.connection == .connecting ? Color.yellow : Theme.danger))
+                .fill(session.connection == .connected ? session.accentColor : (session.connection == .connecting ? Color.yellow : Theme.danger))
                 .frame(width: 8, height: 8)
             Text(label)
                 .font(.caption)

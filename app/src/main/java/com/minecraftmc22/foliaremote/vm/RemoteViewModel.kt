@@ -19,6 +19,9 @@ import com.minecraftmc22.foliaremote.data.protocol.ConfigMessage
 import com.minecraftmc22.foliaremote.data.protocol.ConfigPatch
 import com.minecraftmc22.foliaremote.data.protocol.LineDto
 import com.minecraftmc22.foliaremote.data.protocol.PhoneLinesDto
+import com.minecraftmc22.foliaremote.data.protocol.ThemeMessage
+import com.minecraftmc22.foliaremote.data.protocol.DEFAULT_ACCENT
+import com.minecraftmc22.foliaremote.data.protocol.parseHexColor
 import com.minecraftmc22.foliaremote.data.protocol.QueueItemDto
 import com.minecraftmc22.foliaremote.data.protocol.QueueMessage
 import com.minecraftmc22.foliaremote.data.protocol.ServerEvent
@@ -64,6 +67,11 @@ data class PlayerUiState(
     val alwaysOnTop: Boolean = false,
     /** 电脑端能不能改这两个开关：老模组、浏览器里跑的 Folia、宿主没暴露窗口桥时是 false。 */
     val windowControl: Boolean = false,
+    /**
+     * 电脑端强调色（ARGB）：「主题颜色跟随电脑端」——模组 1.6.6 起随 kind:theme 下发，
+     * 旧模组没推时保持 JES 默认绿。
+     */
+    val accentColor: Long = DEFAULT_ACCENT,
 )
 
 /** 设置页/关于页要用的一次性提示（配对失败、被电脑端撤销等）。 */
@@ -303,8 +311,18 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                 alwaysOnTop = event.window.alwaysOnTop,
             )
             is ServerEvent.Revoked -> onRevoked(event.reason)
+            is ServerEvent.Theme -> onTheme(event.theme)
             ServerEvent.Unknown -> Unit
         }
+    }
+
+    /**
+     * 电脑端主题（模组 1.6.6+）：强调色跟着宿主换歌 / 切明暗变色。
+     * 解析不了的值（oklch() 等）保持上一帧——「没说」不等于「用默认色」。
+     */
+    private fun onTheme(theme: ThemeMessage) {
+        val accent = parseHexColor(theme.accent) ?: return
+        _ui.value = _ui.value.copy(accentColor = accent)
     }
 
     /** 电脑端把本机从设备表里删掉了：清掉这台电脑的配对，回配对页。 */

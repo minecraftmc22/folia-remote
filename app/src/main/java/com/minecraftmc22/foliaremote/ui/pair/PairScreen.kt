@@ -1,5 +1,6 @@
 package com.minecraftmc22.foliaremote.ui.pair
 
+import com.minecraftmc22.foliaremote.ui.theme.LocalAccent
 import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Log
@@ -415,7 +416,7 @@ private fun LanTab(vm: RemoteViewModel, onPaired: () -> Unit) {
                         }
                         Text(
                             if (active) "已选择" else "选择",
-                            color = if (active) Color(0xFF7EE2A8) else Color.White.copy(alpha = 0.55f),
+                            color = if (active) LocalAccent.current else Color.White.copy(alpha = 0.55f),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

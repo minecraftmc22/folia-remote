@@ -1,5 +1,6 @@
 package com.minecraftmc22.foliaremote.ui.update
 
+import com.minecraftmc22.foliaremote.ui.theme.LocalAccent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -113,7 +114,7 @@ fun UpdateDialog(
                         LinearProgressIndicator(
                             progress = { state.progress },
                             modifier = Modifier.weight(1f),
-                            color = Color(0xFF7EE2A8),
+                            color = LocalAccent.current,
                             trackColor = Color.White.copy(alpha = 0.12f),
                         )
                         Spacer(Modifier.size(10.dp))
@@ -149,7 +150,7 @@ fun UpdateDialog(
                         failed -> "重试"
                         else -> "下载并安装"
                     },
-                    color = if (downloading) Color.White.copy(alpha = 0.4f) else Color(0xFF7EE2A8),
+                    color = if (downloading) Color.White.copy(alpha = 0.4f) else LocalAccent.current,
                     fontWeight = FontWeight.SemiBold,
                 )
             }

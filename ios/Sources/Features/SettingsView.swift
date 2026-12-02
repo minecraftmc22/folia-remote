@@ -97,7 +97,7 @@ struct SettingsView: View {
                     HStack(spacing: 6) {
                         Text(entry.displayName).font(.body.weight(active ? .semibold : .regular))
                             .foregroundStyle(.white)
-                        if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent).font(.caption) }
+                        if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(session.accentColor).font(.caption) }
                     }
                     Text(entry.address).font(.footnote).foregroundStyle(.white.opacity(0.5))
                 }

@@ -1,5 +1,6 @@
 package com.minecraftmc22.foliaremote.ui.player
 
+import com.minecraftmc22.foliaremote.ui.theme.LocalAccent
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -637,7 +638,7 @@ private fun WindowToggle(
         Icon(
             icon,
             contentDescription = label,
-            tint = if (active) Color(0xFF7EE2A8) else Color.White.copy(alpha = 0.55f),
+            tint = if (active) LocalAccent.current else Color.White.copy(alpha = 0.55f),
             modifier = Modifier.size(if (compact) 19.dp else 20.dp),
         )
     }
@@ -681,7 +682,7 @@ private fun BottomLinks(
 @Composable
 private fun ConnectionBadge(connection: ConnectionState, backdrop: LayerBackdrop, compact: Boolean = false) {
     val (text, color) = when (connection) {
-        is ConnectionState.Connected -> "已连接 ${connection.host}:${connection.port}" to Color(0xFF7EE2A8)
+        is ConnectionState.Connected -> "已连接 ${connection.host}:${connection.port}" to LocalAccent.current
         is ConnectionState.Connecting -> "正在连接…" to Color(0xFFFFD180)
         is ConnectionState.Error -> "连接失败：${connection.message}" to Color(0xFFFF8A80)
         ConnectionState.Disconnected -> "未连接" to Color.White.copy(alpha = 0.55f)

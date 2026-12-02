@@ -119,6 +119,20 @@ data class WindowMessage(
     val at: Long = 0L,
 )
 
+/**
+ * 电脑端主题（`kind` 固定是 "theme"，模组 1.6.6 起）。手机端「主题跟随」：
+ * 值来自宿主契约注入的 --folium-accent / --folium-primary / --folium-bg，随歌换主题。
+ * 字段是 CSS 颜色串（通常是 #RRGGBB），解析不了的保持手机默认配色。
+ */
+@Serializable
+data class ThemeMessage(
+    val kind: String = "theme",
+    val accent: String = "",
+    val primary: String = "",
+    val bg: String = "",
+    val at: Long = 0L,
+)
+
 /** 电脑端推来的播放队列（`kind` 固定是 "queue"）。 */
 @Serializable
 data class QueueMessage(
@@ -274,8 +288,25 @@ sealed interface ServerEvent {
     data class Config(val config: ConfigMessage) : ServerEvent
     data class Queue(val queue: QueueMessage) : ServerEvent
     data class Window(val window: WindowMessage) : ServerEvent
+    data class Theme(val theme: ThemeMessage) : ServerEvent
     data class Revoked(val reason: String) : ServerEvent
     data object Unknown : ServerEvent
+}
+
+/** 强调色的兜底值：电脑端没推主题（旧模组 / 解析失败）时用 JES 一直以来的绿。 */
+const val DEFAULT_ACCENT: Long = 0xFF7EE2A8
+
+/**
+ * 解析电脑端给的 CSS 颜色串。只认 #RRGGBB / RRGGBB / #AARRGGBB / AARRGGBB——
+ * 主题里的 oklch()、rgb() 等函数形式解析不了就返回 null，手机保持上一帧的配色。
+ */
+fun parseHexColor(value: String?): Long? {
+    val text = value?.trim()?.removePrefix("#") ?: return null
+    return when (text.length) {
+        6 -> text.toLongOrNull(16)?.let { 0xFF000000L or it }
+        8 -> text.toLongOrNull(16)
+        else -> null
+    }
 }
 
 fun parseServerEvent(text: String): ServerEvent = try {
@@ -287,6 +318,8 @@ fun parseServerEvent(text: String): ServerEvent = try {
         "queue" -> ServerEvent.Queue(RemoteJson.decodeFromString<QueueMessage>(text))
         // 电脑端窗口的两个开关：只带两个布尔值，也不能当 state 解析（会把歌曲清空）。
         "window" -> ServerEvent.Window(RemoteJson.decodeFromString<WindowMessage>(text))
+        // 主题跟随（模组 1.6.6+）：只带三个颜色串，同样不能当 state 解析。
+        "theme" -> ServerEvent.Theme(RemoteJson.decodeFromString<ThemeMessage>(text))
         "revoked" -> ServerEvent.Revoked((root["reason"] as? JsonPrimitive)?.contentOrNull ?: "revoked")
         else -> {
             val message = parseStateMessage(text)

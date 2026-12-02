@@ -141,7 +141,7 @@ struct PairView: View {
                         }
                         Spacer()
                         Image(systemName: selected?.id == item.id ? "checkmark.circle.fill" : "chevron.right")
-                            .foregroundStyle(selected?.id == item.id ? Theme.accent : Color.white.opacity(0.4))
+                            .foregroundStyle(selected?.id == item.id ? session.accentColor : Color.white.opacity(0.4))
                     }
                 }
             }

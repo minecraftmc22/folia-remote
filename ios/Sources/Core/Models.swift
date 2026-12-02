@@ -112,6 +112,11 @@ struct IncomingMessage: Codable {
     var clickThrough: Bool?
     var alwaysOnTop: Bool?
 
+    // theme（模组 1.6.6+，手机端「主题颜色跟随电脑端」）：宿主主题的强调色等，随歌 / 随明暗切换变
+    var accent: String?
+    var primary: String?
+    var bg: String?
+
     // config
     var layout: LayoutConfig?
     var options: OptionsConfig?

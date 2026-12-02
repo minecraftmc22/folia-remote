@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +47,7 @@ import com.minecraftmc22.foliaremote.ui.settings.PhoneSmtcScreen
 import com.minecraftmc22.foliaremote.ui.settings.SettingsScreen
 import com.minecraftmc22.foliaremote.ui.settings.SmtcScreen
 import com.minecraftmc22.foliaremote.ui.theme.FoliaRemoteTheme
+import com.minecraftmc22.foliaremote.ui.theme.LocalAccent
 import com.minecraftmc22.foliaremote.ui.update.UpdateDialog
 import com.minecraftmc22.foliaremote.ui.theme.rememberPageBackdrop
 import com.minecraftmc22.foliaremote.vm.RemoteViewModel
@@ -139,6 +142,7 @@ class MainActivity : ComponentActivity() {
 
                 // 深色底：玻璃效果在深底上更明显，白色文字也才可读。
                 Box(Modifier.fillMaxSize().background(Color(0xFF0B1220))) {
+                    CompositionLocalProvider(LocalAccent provides Color(ui.accentColor)) {
                     NavHost(navController = navController, startDestination = "pair") {
                         composable("pair") {
                             PairScreen(
@@ -219,6 +223,7 @@ class MainActivity : ComponentActivity() {
                         }
                         else -> Unit
                     }
+                    } // CompositionLocalProvider
                 } // Box
             }
         }

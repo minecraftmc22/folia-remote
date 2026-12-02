@@ -74,7 +74,7 @@ struct LyricsView: View {
                 if showTranslation, let translation = line.translation, !translation.isEmpty {
                     Text(translation)
                         .font(.footnote)
-                        .foregroundStyle(current ? Theme.accent.opacity(0.9) : Color.white.opacity(0.4))
+                        .foregroundStyle(current ? session.accentColor.opacity(0.9) : Color.white.opacity(0.4))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

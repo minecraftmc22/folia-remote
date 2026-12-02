@@ -1,5 +1,6 @@
 package com.minecraftmc22.foliaremote.ui.settings
 
+import com.minecraftmc22.foliaremote.ui.theme.LocalAccent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -158,7 +159,7 @@ fun SettingsScreen(
                                     Icon(
                                         Icons.Filled.Check,
                                         null,
-                                        tint = Color(0xFF7EE2A8),
+                                        tint = LocalAccent.current,
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Spacer(Modifier.size(6.dp))
@@ -318,7 +319,7 @@ fun SettingsScreen(
                             update.message != null -> update.message!!
                             else -> "当前版本 ${BuildConfig.VERSION_NAME}"
                         },
-                        color = if (available != null) Color(0xFF7EE2A8) else Color.White.copy(alpha = 0.6f),
+                        color = if (available != null) LocalAccent.current else Color.White.copy(alpha = 0.6f),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

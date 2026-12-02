@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import SwiftUI
 
 enum ConnectionState: Equatable {
     case idle
@@ -31,6 +32,8 @@ final class RemoteSession: ObservableObject {
     @Published var queueKind: String = ""
     @Published var windowAvailable: Bool = false
     @Published var config: ConfigPayload?
+    /** 电脑端强调色（「主题颜色跟随电脑端」）：模组 1.6.6 起随 kind:theme 下发，没推时保持 JES 默认绿。 */
+    @Published var accentColor: Color = Color(red: 0.494, green: 0.886, blue: 0.659)
     /** 电脑端撤销了这台设备：界面据此清配对回配对页，而不是停在报错上。 */
     @Published var wasRevoked: Bool = false
 
@@ -136,6 +139,11 @@ final class RemoteSession: ObservableObject {
             config = ConfigPayload(layout: message.layout, options: message.options)
         case "window":
             windowAvailable = message.available ?? false
+        case "theme":
+            // 解析不了的值（oklch() 等）保持上一帧：电脑端「没说」不等于「用默认色」。
+            if let accent = Self.parseCSSColor(message.accent) {
+                accentColor = accent
+            }
         case "revoked":
             wasRevoked = true
             disconnect()
@@ -145,6 +153,25 @@ final class RemoteSession: ObservableObject {
     }
 
     // MARK: 进度本地推算
+
+    /** 解析电脑端给的 CSS 颜色串：只认 #RRGGBB / RRGGBB / #AARRGGBB / AARRGGBB。 */
+    static func parseCSSColor(_ value: String?) -> Color? {
+        var text = (value ?? "").trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("#") { text.removeFirst() }
+        let argb: UInt64?
+        switch text.count {
+        case 6: argb = UInt64(text, radix: 16).map { 0xFF000000 | $0 }
+        case 8: argb = UInt64(text, radix: 16)
+        default: argb = nil
+        }
+        guard let argb else { return nil }
+        return Color(
+            red: Double((argb >> 16) & 0xFF) / 255,
+            green: Double((argb >> 8) & 0xFF) / 255,
+            blue: Double(argb & 0xFF) / 255,
+            opacity: Double((argb >> 24) & 0xFF) / 255
+        )
+    }
 
     private func startTicker() {
         ticker?.invalidate()

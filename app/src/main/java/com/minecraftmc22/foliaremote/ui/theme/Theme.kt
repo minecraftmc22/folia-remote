@@ -3,6 +3,7 @@ package com.minecraftmc22.foliaremote.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 /**
@@ -39,3 +40,12 @@ private val AppColorScheme = darkColorScheme(
 fun FoliaRemoteTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = AppColorScheme, content = content)
 }
+
+/**
+ * 电脑端强调色（「主题颜色跟随电脑端」）。
+ *
+ * 电脑端模组 1.6.6 起把宿主主题的强调色随 WS 推过来（随歌 / 随明暗切换而变），
+ * MainActivity 在根部用最新值提供；旧模组没推时是 JES 默认绿。
+ * 各页面的强调控件统一从这里取色，不再各自写死。
+ */
+val LocalAccent = staticCompositionLocalOf { Color(0xFF7EE2A8) }

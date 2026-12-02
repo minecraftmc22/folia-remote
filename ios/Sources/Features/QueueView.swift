@@ -61,7 +61,7 @@ struct QueueView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title.isEmpty ? "（未知曲目）" : item.title)
                         .font(.body.weight(current ? .semibold : .regular))
-                        .foregroundStyle(current ? Theme.accent : Color.white)
+                        .foregroundStyle(current ? session.accentColor : Color.white)
                         .lineLimit(1)
                     if !item.artist.isEmpty {
                         Text(item.artist).font(.footnote).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
@@ -69,7 +69,7 @@ struct QueueView: View {
                 }
                 Spacer()
                 if current {
-                    Image(systemName: "speaker.wave.2.fill").foregroundStyle(Theme.accent).font(.caption)
+                    Image(systemName: "speaker.wave.2.fill").foregroundStyle(session.accentColor).font(.caption)
                 }
             }
             .padding(.vertical, 8)
