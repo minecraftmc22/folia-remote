@@ -268,7 +268,7 @@ private struct TargetCard: View {
             SectionLabel(spec.label)
             Card {
                 TargetEditor(
-                    fragments: draft.layout?[spec.keyPath] ?? [],
+                    fragments: draft.layout?[keyPath: spec.keyPath] ?? [],
                     commit: { newFragments in commitFragments(spec.keyPath, newFragments) }
                 )
             }
