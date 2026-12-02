@@ -46,7 +46,8 @@ struct SmtcEditorView: View {
                     Text("正在读取电脑端配置…").font(.footnote).foregroundStyle(.white.opacity(0.6))
                 } else if let draft {
                     optionsSection(draft)
-                    ForEach(Array(targets.enumerated()), id: \.offset) { _, target in
+                    ForEach(targets.indices, id: \.self) { index in
+                        let target = targets[index]
                         SectionLabel(target.label)
                         Card {
                             targetEditor(draft, keyPath: target.keyPath)
