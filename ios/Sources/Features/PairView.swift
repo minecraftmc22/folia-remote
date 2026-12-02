@@ -31,7 +31,7 @@ struct PairView: View {
     @State private var message: String?
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             ScreenScaffold(title: "Folia 遥控", subtitle: "先配对一台开着手机遥控的电脑") {
                 Picker("方式", selection: $mode.animation()) {
                     ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }

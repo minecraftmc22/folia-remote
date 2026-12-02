@@ -10,7 +10,7 @@ struct SettingsView: View {
     @State private var showEditor = false
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             ScreenScaffold(title: "设置", subtitle: "配对的电脑、显示偏好与 SMTC 编排") {
                 SectionLabel("我的电脑（\(store.settings.servers.count)）")
                 if store.settings.servers.isEmpty {

@@ -17,7 +17,7 @@ struct SmtcEditorView: View {
     @State private var message: String?
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             ScreenScaffold(title: "SMTC 编排", subtitle: "改电脑端的系统媒体与手机端三行") {
                 editorContent
             }
