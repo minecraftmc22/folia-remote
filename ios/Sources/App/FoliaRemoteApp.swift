@@ -18,10 +18,27 @@ struct RootView: View {
     @ObservedObject var session: RemoteSession
 
     var body: some View {
-        if let active = store.active {
-            HomeView(store: store, session: session, server: active)
-        } else {
-            PairView(store: store, session: session)
+        Group {
+            if let active = store.active {
+                HomeView(store: store, session: session, server: active)
+            } else {
+                PairView(store: store, session: session)
+            }
+        }
+        // 会话跟着「当前电脑」走：启动、切电脑、配对成功、删除后都对齐一次。
+        // 此前没有任何地方调 connect，配对完永远停在「未连接」。
+        .onAppear(perform: syncConnection)
+        .onChange(of: store.settings.activeId) { _ in syncConnection() }
+        .onChange(of: store.settings.servers) { _ in syncConnection() }
+    }
+
+    private func syncConnection() {
+        guard let active = store.active else {
+            session.disconnect()
+            return
+        }
+        if session.server?.id != active.id {
+            session.connect(to: active)
         }
     }
 }

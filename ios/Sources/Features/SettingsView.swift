@@ -7,6 +7,10 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var pendingRemove: ServerEntry?
+    // isPresented 不能从 pendingRemove 派生：iOS 15/16 点确认按钮时 SwiftUI 先置 false
+    // 再执行按钮动作，pendingRemove 会被提前清空，导致「取消配对」永远删不掉。
+    @State private var showRemoveAlert = false
+    @State private var showAddPair = false
     @State private var showEditor = false
 
     var body: some View {
@@ -19,6 +23,15 @@ struct SettingsView: View {
                     ForEach(store.settings.servers) { entry in
                         serverRow(entry)
                     }
+                }
+                Card {
+                    Button {
+                        showAddPair = true
+                    } label: {
+                        Label("添加新电脑", systemImage: "plus.circle.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
 
                 SectionLabel("播放")
@@ -68,10 +81,12 @@ struct SettingsView: View {
             .sheet(isPresented: $showEditor) {
                 SmtcEditorView(session: session)
             }
-            .alert("取消配对", isPresented: Binding(
-                get: { pendingRemove != nil },
-                set: { if !$0 { pendingRemove = nil } }
-            )) {
+            .sheet(isPresented: $showAddPair) {
+                PairView(store: store, session: session)
+            }
+            // 添加或删掉电脑后回主界面（新电脑立即连接、删除后不再停在空列表上）。
+            .onChange(of: store.settings.servers.count) { _ in dismiss() }
+            .alert("取消配对", isPresented: $showRemoveAlert) {
                 Button("取消配对", role: .destructive) {
                     if let entry = pendingRemove {
                         store.remove(entry, session: session)
@@ -104,6 +119,7 @@ struct SettingsView: View {
                 }
                 Button {
                     pendingRemove = entry
+                    showRemoveAlert = true
                 } label: {
                     Image(systemName: "trash").foregroundStyle(Theme.danger)
                 }

@@ -36,7 +36,7 @@ GitHub Actions（`.github/workflows/ios.yml`）在 macos-15 上构建**未签名
 - 有付费开发者账号：在 `project.yml` 里配好自己的 Team ID 与 bundle id 前缀（`com.minecraftmc22.*`）
   后改回签名构建，或在本地用 Xcode 导出签名 IPA
 
-## 当前范围（1.5.2，版本号跟随安卓端）
+## 当前范围（1.5.3，版本号跟随安卓端）
 
 - 配对三种方式、播放控制（播放/暂停/上下首/拖进度）、封面与歌曲信息
 - 歌词滚动高亮 + 点行跳转 + 译文开关；播放队列 + 点行播放

@@ -157,6 +157,9 @@ struct PairView: View {
         }
     }
 
+    // 注意：这两个函数会写 @State，必须留在主线程——按钮里的 Task 默认不继承主线程，
+    // 不标 @MainActor 会在后台线程写 State 直接崩溃（点「搜索」闪退就是它）。
+    @MainActor
     private func discover() async {
         discovering = true
         lanHint = ""
@@ -199,6 +202,7 @@ struct PairView: View {
 
     // MARK: 配对
 
+    @MainActor
     private func pair(host: String, port: Int, code: String) async {
         pairing = true
         message = nil
@@ -230,6 +234,8 @@ struct PairView: View {
                 tokenHash: decoded?.tokenHash ?? "",
                 name: host
             ))
+            // 从设置页的「添加新电脑」进来时收掉自己；作为根视图时 dismiss 是无害的空操作。
+            dismiss()
         } catch {
             message = "连不上电脑：\(error.localizedDescription)"
         }
