@@ -100,25 +100,25 @@ struct SmtcEditorView: View {
             SectionLabel("选项")
             Card {
             VStack(alignment: .leading, spacing: 10) {
-                optionToggle("总开关（关闭时系统媒体用歌曲原始三行）", value: options.enabled ?? true) {
-                    setOption { $0.enabled = $1 }
+                optionToggle("总开关（关闭时系统媒体用歌曲原始三行）", value: options.enabled ?? true) { on in
+                    setOption { $0.enabled = on }
                 }
-                optionToggle("手机端三行按编排渲染（关掉用歌曲原始三行）", value: options.phoneEnabled ?? true) {
-                    setOption { $0.phoneEnabled = $1 }
+                optionToggle("手机端三行按编排渲染（关掉用歌曲原始三行）", value: options.phoneEnabled ?? true) { on in
+                    setOption { $0.phoneEnabled = on }
                 }
-                optionToggle("手机端通知显示封面", value: options.phoneArtwork ?? true) {
-                    setOption { $0.phoneArtwork = $1 }
+                optionToggle("手机端通知显示封面", value: options.phoneArtwork ?? true) { on in
+                    setOption { $0.phoneArtwork = on }
                 }
-                optionToggle("系统媒体显示封面", value: options.sendArtwork ?? true) {
-                    setOption { $0.sendArtwork = $1 }
+                optionToggle("系统媒体显示封面", value: options.sendArtwork ?? true) { on in
+                    setOption { $0.sendArtwork = on }
                 }
-                optionToggle("接管标签页标题", value: options.pageTitleEnabled ?? true) {
-                    setOption { $0.pageTitleEnabled = $1 }
+                optionToggle("接管标签页标题", value: options.pageTitleEnabled ?? true) { on in
+                    setOption { $0.pageTitleEnabled = on }
                 }
                 if let mode = options.lyricSyncMode {
                     Picker("歌词同步", selection: Binding(
                         get: { mode },
-                        set: { setOption { $0.lyricSyncMode = $1 } }
+                        set: { newMode in setOption { $0.lyricSyncMode = newMode } }
                     )) {
                         Text("自动").tag("auto")
                         Text("手动").tag("manual")
@@ -128,13 +128,13 @@ struct SmtcEditorView: View {
                         stepperRow("手动延迟（秒）",
                                    value: Binding(
                                        get: { self.draft?.options?.manualOffsetSeconds ?? 0 },
-                                       set: { setOption { $0.manualOffsetSeconds = $1 } }
+                                       set: { seconds in setOption { $0.manualOffsetSeconds = seconds } }
                                    ), range: -3...3)
                     } else {
                         stepperRow("自动基准微调（秒）",
                                    value: Binding(
                                        get: { self.draft?.options?.autoBaselineSeconds ?? 0 },
-                                       set: { setOption { $0.autoBaselineSeconds = $1 } }
+                                       set: { seconds in setOption { $0.autoBaselineSeconds = seconds } }
                                    ), range: -1...1)
                     }
                 }
@@ -188,7 +188,7 @@ struct SmtcEditorView: View {
                     if hasText(fragments[index].kind) {
                         TextField("文本", text: Binding(
                             get: { self.draft?.layout?[keyPath: keyPath]?[safe: index]?.text ?? "" },
-                            set: { setFragments(keyPath) { if $0.indices.contains(index) { $0[index].text = $1 } } }
+                            set: { newValue in setFragments(keyPath) { if $0.indices.contains(index) { $0[index].text = newValue } } }
                         ))
                         .font(.footnote)
                         .textFieldStyle(.roundedBorder)

@@ -45,8 +45,11 @@ enum Theme {
 struct ScreenScaffold<Content: View>: View {
     let title: String
     var subtitle: String?
-    let onBack: (() -> Void)?
     @ViewBuilder var content: () -> Content
+    var onBack: (() -> Void)? = nil
+
+    // 注意参数顺序：Swift 的尾闭包按前向扫描匹配「第一个能接函数的参数」，
+    // content 必须排在 onBack 之前，`ScreenScaffold(title:, subtitle:) { … }` 才会落到 content 上。
 
     var body: some View {
         ZStack {
