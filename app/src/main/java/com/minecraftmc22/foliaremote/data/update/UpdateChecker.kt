@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -34,14 +35,22 @@ data class UpdateInfo(
 }
 
 /**
- * 应用内更新：查 GitHub 最新 Release → 下 APK → 交给系统安装器。
+ * 应用内更新：查 GitHub 最新 **Android** Release → 下 APK → 交给系统安装器。
  *
- * 这里刻意不引第三方更新库：只有「一个仓库、一条 release、一个 apk 资产」这三件事，
- * 用 OkHttp 加上几百行判断就够了，也免得为了自动更新再多背一个依赖。
+ * 这个仓库同时发 Android（`v1.5.2`）和 iOS（`ios-v1.6.1`）两端，不能再用
+ * `/releases/latest` —— 那个端点按整个仓库的最近发布时间取，iOS 一发版就会被当成
+ * 最新，而 iOS 的 `ios-v1.6.1` 既去不掉 `ios-` 前缀、又没有 APK 资产。
+ * 现在改成拉 Release 列表，只认 Android 的 tag 格式且带 APK 的那条。
+ *
+ * 这里刻意不引第三方更新库：用 OkHttp 加上几百行判断就够了，
+ * 也免得为了自动更新再多背一个依赖。
  */
 object UpdateChecker {
 
-    private const val API = "https://api.github.com/repos/minecraftmc22/folia-remote/releases/latest"
+    private const val API = "https://api.github.com/repos/minecraftmc22/folia-remote/releases?per_page=50"
+
+    /** Android 的 tag 形如 `v1.5.2`；iOS 是 `ios-v1.6.1`，必须排除。 */
+    private val ANDROID_TAG = Regex("^v\\d+\\.\\d+\\.\\d+$")
 
     /** 下载目录：放 cache 里，装完由系统/清理策略回收，不占用户可见空间。 */
     private const val DOWNLOAD_DIR = "updates"
@@ -57,7 +66,10 @@ object UpdateChecker {
 
     // ---------------------------------------------------------------- 查
 
-    /** 拉取最新 Release。失败抛异常，调用方把 message 展示给用户即可。 */
+    /**
+     * 拉取最新的 **Android** Release：Release 列表按发布时间倒序，逐条跳过 iOS 的
+     * `ios-v*` tag 和没挂 APK 的条目，取第一条 Android 的。失败抛异常，调用方展示 message。
+     */
     suspend fun latest(): UpdateInfo = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(API)
@@ -76,32 +88,38 @@ object UpdateChecker {
                     },
                 )
             }
-            val json = runCatching { JSONObject(body) }.getOrElse { throw IllegalStateException("返回内容不是合法 JSON") }
-            val tag = json.optString("tag_name").trim()
-            val version = normalizeVersion(tag)
-            if (version.isBlank()) throw IllegalStateException("Release 没有版本号")
+            val releases = runCatching { JSONArray(body) }
+                .getOrElse { throw IllegalStateException("返回内容不是合法 JSON") }
 
-            val assets = json.optJSONArray("assets")
-            var apk: JSONObject? = null
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name")
-                    if (!name.endsWith(".apk", ignoreCase = true)) continue
-                    // 万一以后一个 release 挂了多个包，优先挑名字里带 folia-remote 的那个。
-                    if (apk == null || name.contains("folia-remote", ignoreCase = true)) apk = asset
+            for (i in 0 until releases.length()) {
+                val json = releases.optJSONObject(i) ?: continue
+                val tag = json.optString("tag_name").trim()
+                // 关键：只认 vX.Y.Z，iOS 的 ios-v* 在这里被挡掉。
+                if (!ANDROID_TAG.matches(tag)) continue
+
+                val assets = json.optJSONArray("assets")
+                var apk: JSONObject? = null
+                if (assets != null) {
+                    for (j in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(j) ?: continue
+                        val name = asset.optString("name")
+                        if (!name.endsWith(".apk", ignoreCase = true)) continue
+                        // 万一以后一个 release 挂了多个包，优先挑名字里带 folia-remote 的那个。
+                        if (apk == null || name.contains("folia-remote", ignoreCase = true)) apk = asset
+                    }
                 }
-            }
-            val asset = apk ?: throw IllegalStateException("这个版本没有附带 APK")
+                val asset = apk ?: continue  // 这条 Android release 没挂 APK，继续往下找
 
-            UpdateInfo(
-                version = version,
-                tag = tag,
-                notes = json.optString("body").take(8000),
-                apkUrl = asset.optString("browser_download_url"),
-                apkSize = asset.optLong("size"),
-                publishedAt = json.optString("published_at"),
-            )
+                return@use UpdateInfo(
+                    version = normalizeVersion(tag),
+                    tag = tag,
+                    notes = json.optString("body").take(8000),
+                    apkUrl = asset.optString("browser_download_url"),
+                    apkSize = asset.optLong("size"),
+                    publishedAt = json.optString("published_at"),
+                )
+            }
+            throw IllegalStateException("仓库还没有发布过 Android 版本")
         }
     }
 
