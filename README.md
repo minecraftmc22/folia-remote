@@ -1,6 +1,9 @@
-# Folia 遥控（Android）
+# Folia 遥控（Android / iOS）
 
-用安卓手机遥控电脑上的 [Folia](https://github.com/zaixiaxingzhang/folia-major) 音乐播放器。需要配合 [`Just-Enough-Setting`](https://github.com/minecraftmc22/Just-Enough-Setting) 模组 **v1.6.4+**（电脑端面板里的整页叫「JES」）。
+用安卓或 iOS 手机遥控电脑上的 [Folia](https://github.com/zaixiaxingzhang/folia-major) 音乐播放器。需要配合 [`Just-Enough-Setting`](https://github.com/minecraftmc22/Just-Enough-Setting) 模组 **v1.6.4+**（电脑端面板里的整页叫「JES」）。
+
+- **Android**（本仓库 `app/`）：Kotlin + Compose，tag `v*` 触发 CI 出 APK
+- **iOS**（`ios/`）：SwiftUI，tag `ios-v*` 触发 CI 出未签名 IPA（Sideloadly / AltStore / Xcode 侧载），说明见 [ios/README.md](ios/README.md)；两端协议完全一致
 
 ## 功能
 

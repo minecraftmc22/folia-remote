@@ -1,0 +1,76 @@
+name: Build iOS IPA
+
+# iOS 端独立发版：tag 用 `ios-v*`（Android 的 workflow 只认 `v*`，互不触发）。
+# 产物是未签名 IPA（真机侧载：Sideloadly / AltStore / Xcode 都能装）。
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+    tags: ['ios-v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate Xcode project (xcodegen)
+        run: |
+          brew install xcodegen
+          cd ios
+          xcodegen generate
+          xcodebuild -version
+          swift --version
+
+      - name: Build (unsigned, device)
+        run: |
+          cd ios
+          xcodebuild \
+            -project FoliaRemote.xcodeproj \
+            -scheme FoliaRemote \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build | xcbeautify || exit 1
+
+      - name: Package unsigned IPA
+        id: package
+        run: |
+          APP=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          if [ -z "$APP" ]; then echo "no .app produced" && exit 1; fi
+          VERSION=$(grep -E "MARKETING_VERSION" ios/project.yml | head -1 | sed 's/.*"\(.*\)"/\1/')
+          mkdir Payload
+          cp -R "$APP" Payload/
+          IPA="folia-remote-ios-${VERSION}.ipa"
+          zip -qr "$IPA" Payload
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "ipa=$IPA" >> "$GITHUB_OUTPUT"
+          ls -la "$IPA"
+
+      - name: Upload IPA artifact (every build)
+        uses: actions/upload-artifact@v4
+        with:
+          name: folia-remote-ios-ipa
+          path: ${{ steps.package.outputs.ipa }}
+
+      - name: Attach to Release (ios-v* tags only)
+        if: startsWith(github.ref, 'refs/tags/ios-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          IPA: ${{ steps.package.outputs.ipa }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -e
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$IPA" --repo "$GITHUB_REPOSITORY" \
+              --title "Folia 遥控 iOS ${VERSION}" \
+              --notes "iOS 客户端 ${VERSION}：未签名 IPA，用于 Sideloadly / AltStore / Xcode 侧载安装；协议与电脑端模组 v1.6.4+ 对齐。"
+          fi
