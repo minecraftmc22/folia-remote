@@ -236,8 +236,10 @@ final class RemoteSession: ObservableObject {
     }
 
     func unpair(host: String, port: Int, token: String) async {
-        guard let components = URLComponents(string: "http://\(host):\(port)/api/unpair") else { return }
-        var request = URLRequest(url: components.url!.appending(queryItems: [URLQueryItem(name: "token", value: token)]))
+        var components = URLComponents(string: "http://\(host):\(port)/api/unpair")
+        components?.queryItems = [URLQueryItem(name: "token", value: token)]
+        guard let url = components?.url else { return }
+        var request = URLRequest(url: url)
         request.httpMethod = "POST"
         _ = try? await http.data(for: request)
     }
