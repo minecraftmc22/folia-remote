@@ -1,6 +1,10 @@
 package com.minecraftmc22.foliaremote.ui.player
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
@@ -45,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,10 +67,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -82,6 +89,16 @@ private fun fmt(sec: Double): String {
     if (sec < 0 || !sec.isFinite()) return "0:00"
     val total = sec.toInt()
     return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
+}
+
+/**
+ * Compose 树里拿到的 context 不一定是 Activity（外面包着 ContextThemeWrapper），
+ * 沿着 baseContext 一层层剥到 Activity 为止——FLAG_KEEP_SCREEN_ON 要加在它的 window 上。
+ */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 /**
@@ -104,6 +121,15 @@ fun PlayerScreen(
     // 封面优先用 ViewModel 经电脑端代理下载好的位图（失败时退回代理 URL，再退回原始 URL）。
     val coverModel: Any? = state.coverBitmap ?: state.coverProxyUrl ?: state.coverUrl
     val landscape = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
+
+    // 屏幕常亮：FLAG_KEEP_SCREEN_ON 挂在播放页的组合生命周期上——离开播放页（设置 / 队列 / 歌词页）
+    // onDispose 会把标志摘掉，其他页面不受影响。设置里关掉时这里也立刻收效，不用重启页面。
+    val keepScreenOn = vm.app.collectAsStateWithLifecycle().value.keepScreenOn
+    val window = LocalView.current.context.findActivity()?.window
+    DisposableEffect(window, keepScreenOn) {
+        if (keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
 
     Box(Modifier.fillMaxSize()) {
         BackdropLayer(coverModel, backdrop)

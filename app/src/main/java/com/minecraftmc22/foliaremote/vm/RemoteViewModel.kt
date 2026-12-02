@@ -564,6 +564,13 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { settings.save(next) }
     }
 
+    /** 播放页屏幕常亮开关（本机设置）。 */
+    fun setKeepScreenOn(value: Boolean) {
+        val next = _app.value.copy(keepScreenOn = value)
+        _app.value = next
+        viewModelScope.launch { settings.save(next) }
+    }
+
     // ------------------------------------------------------------------ 应用更新
 
     /** 「启动时自动检查更新」开关。 */

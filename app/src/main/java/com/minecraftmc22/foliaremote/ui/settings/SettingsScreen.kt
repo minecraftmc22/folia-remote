@@ -237,6 +237,27 @@ fun SettingsScreen(
             }
         }
 
+        SectionLabel("播放")
+        SettingsCard {
+            Row(
+                Modifier.fillMaxWidth().clickable { vm.setKeepScreenOn(!app.keepScreenOn) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("屏幕常亮", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "停在播放页时不让屏幕熄灭（只对播放页生效，离开播放页恢复正常息屏）",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(
+                    checked = app.keepScreenOn,
+                    onCheckedChange = { vm.setKeepScreenOn(it) },
+                )
+            }
+        }
+
         SectionLabel("歌词")
         SettingsCard {
             Row(
