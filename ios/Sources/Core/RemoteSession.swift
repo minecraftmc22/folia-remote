@@ -65,12 +65,14 @@ final class RemoteSession: ObservableObject {
         task.resume()
         receiveLoop(on: task)
         startTicker()
+        NowPlayingManager.shared.activate(session: self)
     }
 
     func disconnect() {
         reconnectItem?.cancel()
         reconnectItem = nil
         disconnectTaskOnly()
+        NowPlayingManager.shared.clear()
     }
 
     private func disconnectTaskOnly() {
@@ -125,12 +127,29 @@ final class RemoteSession: ObservableObject {
             if let cover = message.coverUrl { coverUrl = cover }
             if let phone = message.phone { self.phone = phone }
             if let lyrics = message.lyrics { self.lyrics = lyrics }
+            // 控制中心 / 锁屏跟随电脑端播放状态。
+            NowPlayingManager.shared.sync(
+                song: song,
+                state: playbackState,
+                position: position,
+                duration: duration,
+                coverProxy: coverProxyURL(coverUrl),
+                coverKey: coverUrl
+            )
         case "position":
             // duration <= 0 当「这次没说」：同曲保留旧值（与 Android 端同一约定）。
             if let duration = message.duration, duration > 0 { self.duration = duration }
             if let position = message.position { self.position = position }
             if let state = message.state { playbackState = state }
             if let phone = message.phone { self.phone = phone }
+            NowPlayingManager.shared.sync(
+                song: self.song,
+                state: playbackState,
+                position: self.position,
+                duration: self.duration,
+                coverProxy: coverProxyURL(coverUrl),
+                coverKey: coverUrl
+            )
         case "queue":
             queue = message.items ?? []
             queueCurrentIndex = message.currentIndex ?? -1
