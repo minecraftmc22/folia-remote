@@ -37,9 +37,9 @@ struct QrScanner: UIViewRepresentable {
             guard !running, let device = AVCaptureDevice.default(for: .video) else { return }
             session.beginConfiguration()
             session.sessionPreset = .high
+            let output = AVCaptureMetadataOutput()
             guard let input = try? AVCaptureDeviceInput(device: device),
                   session.canAddInput(input),
-                  let output = AVCaptureMetadataOutput(),
                   session.canAddOutput(output) else {
                 session.commitConfiguration()
                 return

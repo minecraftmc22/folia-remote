@@ -12,6 +12,9 @@ on:
 jobs:
   build:
     runs-on: macos-15
+    # tag 构建要用 github.token 建 Release / 传 IPA，默认权限不够（403 Resource not accessible）。
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,6 +29,7 @@ jobs:
 
       - name: Build (unsigned, device)
         run: |
+          set -o pipefail
           cd ios
           xcodebuild \
             -project FoliaRemote.xcodeproj \
@@ -36,7 +40,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build | xcbeautify || exit 1
+            build | xcbeautify
 
       - name: Package unsigned IPA
         id: package

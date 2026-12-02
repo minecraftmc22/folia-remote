@@ -87,30 +87,38 @@ struct SmtcEditorView: View {
 
     // MARK: 选项
 
+    /** 改一个选项并写回 @State（ConfigPayload 是值类型，直接改函数参数不会留下）。 */
+    private func setOption(_ mutate: (inout OptionsConfig) -> Void) {
+        guard var options = draft?.options else { return }
+        mutate(&options)
+        draft?.options = options
+    }
+
     private func optionsSection(_ draft: ConfigPayload) -> some View {
-        SectionLabel("选项")
-        Card {
-            var options = draft.options ?? OptionsConfig()
-            return VStack(alignment: .leading, spacing: 10) {
+        let options = draft.options ?? OptionsConfig()
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionLabel("选项")
+            Card {
+            VStack(alignment: .leading, spacing: 10) {
                 optionToggle("总开关（关闭时系统媒体用歌曲原始三行）", value: options.enabled ?? true) {
-                    options.enabled = $0; draft.options = options
+                    setOption { $0.enabled = $1 }
                 }
                 optionToggle("手机端三行按编排渲染（关掉用歌曲原始三行）", value: options.phoneEnabled ?? true) {
-                    options.phoneEnabled = $0; draft.options = options
+                    setOption { $0.phoneEnabled = $1 }
                 }
                 optionToggle("手机端通知显示封面", value: options.phoneArtwork ?? true) {
-                    options.phoneArtwork = $0; draft.options = options
+                    setOption { $0.phoneArtwork = $1 }
                 }
                 optionToggle("系统媒体显示封面", value: options.sendArtwork ?? true) {
-                    options.sendArtwork = $0; draft.options = options
+                    setOption { $0.sendArtwork = $1 }
                 }
                 optionToggle("接管标签页标题", value: options.pageTitleEnabled ?? true) {
-                    options.pageTitleEnabled = $0; draft.options = options
+                    setOption { $0.pageTitleEnabled = $1 }
                 }
                 if let mode = options.lyricSyncMode {
                     Picker("歌词同步", selection: Binding(
                         get: { mode },
-                        set: { options.lyricSyncMode = $0; draft.options = options }
+                        set: { setOption { $0.lyricSyncMode = $1 } }
                     )) {
                         Text("自动").tag("auto")
                         Text("手动").tag("manual")
@@ -119,35 +127,30 @@ struct SmtcEditorView: View {
                     if mode == "manual" {
                         stepperRow("手动延迟（秒）",
                                    value: Binding(
-                                       get: { options.manualOffsetSeconds ?? 0 },
-                                       set: { options.manualOffsetSeconds = $0; draft.options = options }
+                                       get: { self.draft?.options?.manualOffsetSeconds ?? 0 },
+                                       set: { setOption { $0.manualOffsetSeconds = $1 } }
                                    ), range: -3...3)
                     } else {
                         stepperRow("自动基准微调（秒）",
                                    value: Binding(
-                                       get: { options.autoBaselineSeconds ?? 0 },
-                                       set: { options.autoBaselineSeconds = $0; draft.options = options }
+                                       get: { self.draft?.options?.autoBaselineSeconds ?? 0 },
+                                       set: { setOption { $0.autoBaselineSeconds = $1 } }
                                    ), range: -1...1)
                     }
                 }
+            }
             }
         }
     }
 
     private func optionToggle(_ title: String, value: Bool, onChange: @escaping (Bool) -> Void) -> some View {
-        Row {
-            EmptyView()
-        } title: title, detail: nil
-        trailing: {
+        Row(title: title, detail: nil, trailing: {
             AnyView(Toggle("", isOn: Binding(get: { value }, set: onChange)).labelsHidden())
-        }
+        })
     }
 
     private func stepperRow(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        Row {
-            EmptyView()
-        } title: title, detail: String(format: "%+.2f", value.wrappedValue)
-        trailing: {
+        Row(title: title, detail: String(format: "%+.2f", value.wrappedValue), trailing: {
             AnyView(
                 HStack(spacing: 10) {
                     Button("-") { value.wrappedValue = min(max(value.wrappedValue - 0.05, range.lowerBound), range.upperBound) }
@@ -155,44 +158,50 @@ struct SmtcEditorView: View {
                 }
                 .buttonStyle(.bordered)
             )
-        }
+        })
     }
 
     // MARK: 目标编辑
 
+    /** 改某一目标的片段序列并写回 @State（keyPath 对应 LayoutConfig 里的字段）。 */
+    private func setFragments(_ keyPath: WritableKeyPath<LayoutConfig, [Fragment]?>, _ mutate: (inout [Fragment]) -> Void) {
+        guard var layout = draft?.layout else { return }
+        var fragments = layout[keyPath: keyPath] ?? []
+        mutate(&fragments)
+        layout[keyPath: keyPath] = fragments
+        draft?.layout = layout
+    }
+
     @ViewBuilder
     private func targetEditor(_ draft: ConfigPayload, keyPath: WritableKeyPath<LayoutConfig, [Fragment]?>) -> some View {
-        var fragments = draft.layout?[keyPath: keyPath] ?? []
+        let fragments = draft.layout?[keyPath: keyPath] ?? []
         VStack(alignment: .leading, spacing: 6) {
             if fragments.isEmpty {
                 Text("（空：这一行不输出内容）").font(.footnote).foregroundStyle(.white.opacity(0.4))
             }
-            ForEach(Array(fragments.enumerated()), id: \.offset) { index, fragment in
+            ForEach(fragments.indices, id: \.self) { index in
                 HStack(spacing: 8) {
-                    Text(kindLabel(fragment.kind))
+                    Text(kindLabel(fragments[index].kind))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Theme.link)
                         .frame(width: 72, alignment: .leading)
-                    if hasText(fragment.kind) {
+                    if hasText(fragments[index].kind) {
                         TextField("文本", text: Binding(
-                            get: { fragments[index].text ?? "" },
-                            set: {
-                                fragments[index].text = $0
-                                draft.layout?[keyPath: keyPath] = fragments
-                            }
+                            get: { self.draft?.layout?[keyPath: keyPath]?[safe: index]?.text ?? "" },
+                            set: { setFragments(keyPath) { if $0.indices.contains(index) { $0[index].text = $1 } } }
                         ))
                         .font(.footnote)
                         .textFieldStyle(.roundedBorder)
                     }
                     Spacer()
                     HStack(spacing: 2) {
-                        Button { move(&fragments, at: index, offset: -1); draft.layout?[keyPath: keyPath] = fragments } label: {
+                        Button { if index > 0 { setFragments(keyPath) { $0.swapAt(index, index - 1) } } } label: {
                             Image(systemName: "chevron.up")
                         }
-                        Button { move(&fragments, at: index, offset: 1); draft.layout?[keyPath: keyPath] = fragments } label: {
+                        Button { if index < fragments.count - 1 { setFragments(keyPath) { $0.swapAt(index, index + 1) } } } label: {
                             Image(systemName: "chevron.down")
                         }
-                        Button { fragments.remove(at: index); draft.layout?[keyPath: keyPath] = fragments } label: {
+                        Button { setFragments(keyPath) { if $0.indices.contains(index) { $0.remove(at: index) } } } label: {
                             Image(systemName: "xmark")
                         }
                         .foregroundStyle(Theme.danger)
@@ -204,19 +213,12 @@ struct SmtcEditorView: View {
             Menu("添加片段") {
                 ForEach(fragmentKinds, id: \.kind) { item in
                     Button(item.label) {
-                        fragments.append(Fragment(kind: item.kind, text: item.hasText ? "" : nil))
-                        draft.layout?[keyPath: keyPath] = fragments
+                        setFragments(keyPath) { $0.append(Fragment(kind: item.kind, text: item.hasText ? "" : nil)) }
                     }
                 }
             }
             .font(.footnote)
         }
-    }
-
-    private func move(_ fragments: inout [Fragment], at index: Int, offset: Int) {
-        let next = index + offset
-        guard fragments.indices.contains(index), fragments.indices.contains(next) else { return }
-        fragments.swapAt(index, next)
     }
 
     private func kindLabel(_ kind: String) -> String {

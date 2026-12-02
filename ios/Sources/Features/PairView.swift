@@ -114,17 +114,14 @@ struct PairView: View {
 
     private var lanCard: some View {
         Card {
-            Row {
-                EmptyView()
-            } title: "同一 Wi-Fi 下自动搜索", detail: "只列出开着手机遥控的 Folia；配对仍需电脑上的 6 位码"
-            trailing: {
+            Row(title: "同一 Wi-Fi 下自动搜索", detail: "只列出开着手机遥控的 Folia；配对仍需电脑上的 6 位码", trailing: {
                 AnyView(
                     Button(discovering ? "搜索中…" : "搜索") {
                         Task { await discover() }
                     }
                     .disabled(discovering)
                 )
-            }
+            })
             if !lanHint.isEmpty {
                 Text(lanHint).font(.footnote).foregroundStyle(.white.opacity(0.55))
             }

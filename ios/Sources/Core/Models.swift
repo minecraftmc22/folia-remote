@@ -1,5 +1,12 @@
 import Foundation
 
+/** 越界返回 nil 的安全下标：编辑片段列表时避免手写 indices.contains。 */
+extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
+    }
+}
+
 // MARK: - 电脑端下发的数据结构
 //
 // 字段以电脑端模组为准（mods/Just-Enough-Setting/lib/remote-bridge.mjs）。

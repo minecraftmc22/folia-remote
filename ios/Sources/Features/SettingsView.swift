@@ -50,12 +50,9 @@ struct SettingsView: View {
                     Button {
                         showEditor = true
                     } label: {
-                        Row {
-                            EmptyView()
-                        } title: "SMTC 编排", detail: "改电脑上系统媒体与手机端三行的片段编排"
-                        trailing: {
+                        Row(title: "SMTC 编排", detail: "改电脑上系统媒体与手机端三行的片段编排", trailing: {
                             AnyView(Text("›").foregroundStyle(.white.opacity(0.5)).font(.title3))
-                        }
+                        })
                     }
                     .buttonStyle(.plain)
                 }
@@ -116,12 +113,9 @@ struct SettingsView: View {
     }
 
     private func toggleRow(title: String, detail: String, isOn: Binding<Bool>) -> some View {
-        Row {
-            EmptyView()
-        } title: title, detail: detail
-        trailing: {
+        Row(title: title, detail: detail, trailing: {
             AnyView(SwitchCompat(isOn: isOn))
-        }
+        })
     }
 }
 

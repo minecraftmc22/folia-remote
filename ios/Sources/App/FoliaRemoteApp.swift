@@ -81,6 +81,12 @@ struct ScreenScaffold<Content: View>: View {
 
 struct SectionLabel: View {
     let text: String
+
+    /** 无标签初始化，写 `SectionLabel("播放")` 而不是 `SectionLabel(text: "播放")`。 */
+    init(_ text: String) {
+        self.text = text
+    }
+
     var body: some View {
         Text(text)
             .font(.caption.weight(.semibold))
@@ -99,8 +105,7 @@ struct Card<Content: View>: View {
     }
 }
 
-struct Row<Content: View>: View {
-    @ViewBuilder var leading: () -> Content
+struct Row: View {
     var title: String
     var detail: String?
     var trailing: (() -> AnyView)? = nil

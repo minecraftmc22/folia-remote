@@ -25,7 +25,8 @@ final class LanDiscovery {
     }
 
     private func runScan(timeout: TimeInterval) -> [DiscoveredServer] {
-        guard let sock = socket(AF_INET, SOCK_DGRAM, 0), sock >= 0 else { return [] }
+        let sock = socket(AF_INET, SOCK_DGRAM, 0)
+        guard sock >= 0 else { return [] }
         defer { close(sock) }
 
         var broadcast: Int32 = 1
@@ -50,7 +51,7 @@ final class LanDiscovery {
                 for target in targets {
                     var addr = sockaddr_in()
                     addr.sin_family = sa_family_t(AF_INET)
-                    addr.sin_port = port.bigEndian
+                    addr.sin_port = Self.port.bigEndian
                     guard inet_pton(AF_INET, target, &addr.sin_addr) == 1 else { continue }
                     payload.withUnsafeBytes { raw in
                         _ = withUnsafePointer(to: &addr) { pointer in
