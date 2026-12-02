@@ -49,9 +49,9 @@ struct SmtcEditorView: View {
         if loading && draft == nil {
             Text("正在读取电脑端配置…").font(.footnote).foregroundStyle(.white.opacity(0.6))
         } else if let draft {
-            OptionsCard(draft: draft, setOption: setOption)
+            OptionsCard(draft: draft, setOption: { setOption($0) })
             ForEach(0..<TargetSpec.all.count, id: \.self) { index in
-                TargetCard(index: index, draft: draft, setFragments: setFragments)
+                TargetCard(index: index, draft: draft, setFragments: { keyPath, mutate in setFragments(keyPath, mutate) })
             }
             if let message {
                 Text(message).font(.footnote).foregroundStyle(Theme.danger)
