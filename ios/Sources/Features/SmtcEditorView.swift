@@ -6,7 +6,7 @@ import SwiftUI
  * 片段引擎在电脑端（compose.mjs）只有一份实现：这边只编辑「目标 → 片段序列」与选项，
  * 提交补丁后由宿主校验落盘，再经 kind:config 广播回真值——手机上看到的永远是电脑端确认过的。
  *
- * 注：目标与片段行全部用具名 struct 子视图（不用 @ViewBuilder 函数 + 泛型推断组合），编译器不用猜。
+ * 注：子卡片一律「传新值」提交（不用 inout 闭包），目标是具名 struct，编译器不用猜。
  */
 struct SmtcEditorView: View {
     @ObservedObject var session: RemoteSession
@@ -49,9 +49,11 @@ struct SmtcEditorView: View {
         if loading && draft == nil {
             Text("正在读取电脑端配置…").font(.footnote).foregroundStyle(.white.opacity(0.6))
         } else if let draft {
-            OptionsCard(draft: draft, setOption: { setOption($0) })
+            OptionsCard(draft: draft, commitOption: { commitOption($0) })
             ForEach(0..<TargetSpec.all.count, id: \.self) { index in
-                TargetCard(index: index, draft: draft, setFragments: { keyPath, mutate in setFragments(keyPath, mutate) })
+                TargetCard(index: index, draft: draft, commitFragments: { keyPath, newFragments in
+                    commitFragments(keyPath, newFragments)
+                })
             }
             if let message {
                 Text(message).font(.footnote).foregroundStyle(Theme.danger)
@@ -68,19 +70,15 @@ struct SmtcEditorView: View {
 
     // MARK: 写回
 
-    /** 改一个选项并写回 @State（ConfigPayload 是值类型，直接改函数参数不会留下）。 */
-    private func setOption(_ mutate: (inout OptionsConfig) -> Void) {
-        guard var options = draft?.options else { return }
-        mutate(&options)
-        draft?.options = options
+    /** 用新值替换整个选项块（@State 是值类型，必须整体写回才会留得住）。 */
+    private func commitOption(_ newOptions: OptionsConfig) {
+        draft?.options = newOptions
     }
 
-    /** 改某一目标的片段序列并写回 @State（keyPath 对应 LayoutConfig 里的字段）。 */
-    private func setFragments(_ keyPath: WritableKeyPath<LayoutConfig, [Fragment]?>, _ mutate: (inout [Fragment]) -> Void) {
+    /** 用新序列替换某一目标的片段列表。 */
+    private func commitFragments(_ keyPath: WritableKeyPath<LayoutConfig, [Fragment]?>, _ newFragments: [Fragment]) {
         guard var layout = draft?.layout else { return }
-        var fragments = layout[keyPath: keyPath] ?? []
-        mutate(&fragments)
-        layout[keyPath: keyPath] = fragments
+        layout[keyPath: keyPath] = newFragments
         draft?.layout = layout
     }
 
@@ -145,7 +143,7 @@ private struct FragmentKindSpec {
 
 private struct OptionsCard: View {
     let draft: ConfigPayload
-    let setOption: (inout OptionsConfig) -> Void
+    let commitOption: (OptionsConfig) -> Void
 
     var body: some View {
         let options = draft.options ?? OptionsConfig()
@@ -154,24 +152,38 @@ private struct OptionsCard: View {
             Card {
                 VStack(alignment: .leading, spacing: 10) {
                     OptionRow(title: "总开关（关闭时系统媒体用歌曲原始三行）", value: options.enabled ?? true) { on in
-                        setOption { $0.enabled = on }
+                        var updated = options
+                        updated.enabled = on
+                        commitOption(updated)
                     }
                     OptionRow(title: "手机端三行按编排渲染（关掉用歌曲原始三行）", value: options.phoneEnabled ?? true) { on in
-                        setOption { $0.phoneEnabled = on }
+                        var updated = options
+                        updated.phoneEnabled = on
+                        commitOption(updated)
                     }
                     OptionRow(title: "手机端通知显示封面", value: options.phoneArtwork ?? true) { on in
-                        setOption { $0.phoneArtwork = on }
+                        var updated = options
+                        updated.phoneArtwork = on
+                        commitOption(updated)
                     }
                     OptionRow(title: "系统媒体显示封面", value: options.sendArtwork ?? true) { on in
-                        setOption { $0.sendArtwork = on }
+                        var updated = options
+                        updated.sendArtwork = on
+                        commitOption(updated)
                     }
                     OptionRow(title: "接管标签页标题", value: options.pageTitleEnabled ?? true) { on in
-                        setOption { $0.pageTitleEnabled = on }
+                        var updated = options
+                        updated.pageTitleEnabled = on
+                        commitOption(updated)
                     }
                     if let mode = options.lyricSyncMode {
                         Picker("歌词同步", selection: Binding(
                             get: { mode },
-                            set: { newMode in setOption { $0.lyricSyncMode = newMode } }
+                            set: { newMode in
+                                var updated = options
+                                updated.lyricSyncMode = newMode
+                                commitOption(updated)
+                            }
                         )) {
                             Text("自动").tag("auto")
                             Text("手动").tag("manual")
@@ -181,13 +193,21 @@ private struct OptionsCard: View {
                             StepperRow(title: "手动延迟（秒）",
                                        value: Binding(
                                            get: { draft.options?.manualOffsetSeconds ?? 0 },
-                                           set: { seconds in setOption { $0.manualOffsetSeconds = seconds } }
+                                           set: { seconds in
+                                               var updated = draft.options ?? OptionsConfig()
+                                               updated.manualOffsetSeconds = seconds
+                                               commitOption(updated)
+                                           }
                                        ), range: -3...3)
                         } else {
                             StepperRow(title: "自动基准微调（秒）",
                                        value: Binding(
                                            get: { draft.options?.autoBaselineSeconds ?? 0 },
-                                           set: { seconds in setOption { $0.autoBaselineSeconds = seconds } }
+                                           set: { seconds in
+                                               var updated = draft.options ?? OptionsConfig()
+                                               updated.autoBaselineSeconds = seconds
+                                               commitOption(updated)
+                                           }
                                        ), range: -1...1)
                         }
                     }
@@ -205,9 +225,7 @@ private struct OptionRow: View {
 
     var body: some View {
         HStack {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.body).foregroundStyle(.white)
-            }
+            Text(title).font(.body).foregroundStyle(.white)
             Spacer()
             Toggle("", isOn: Binding(get: { value }, set: onChange)).labelsHidden()
         }
@@ -242,38 +260,41 @@ private struct StepperRow: View {
 private struct TargetCard: View {
     let index: Int
     let draft: ConfigPayload
-    let setFragments: (WritableKeyPath<LayoutConfig, [Fragment]?>, (inout [Fragment]) -> Void) -> Void
+    let commitFragments: (WritableKeyPath<LayoutConfig, [Fragment]?>, [Fragment]) -> Void
 
     var body: some View {
         let spec = TargetSpec.all[index]
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(spec.label)
             Card {
-                TargetEditor(draft: draft, keyPath: spec.keyPath, setFragments: setFragments)
+                TargetEditor(
+                    fragments: draft.layout?[spec.keyPath] ?? [],
+                    commit: { newFragments in commitFragments(spec.keyPath, newFragments) }
+                )
             }
         }
     }
 }
 
-/** 单个目标的片段序列编辑器。 */
+/** 单个目标的片段序列编辑器：只看传入的 fragments，改动整体提交。 */
 private struct TargetEditor: View {
-    let draft: ConfigPayload
-    let keyPath: WritableKeyPath<LayoutConfig, [Fragment]?>
-    let setFragments: (WritableKeyPath<LayoutConfig, [Fragment]?>, (inout [Fragment]) -> Void) -> Void
+    let fragments: [Fragment]
+    let commit: ([Fragment]) -> Void
 
     var body: some View {
-        let fragments = draft.layout?[keyPath: keyPath] ?? []
         VStack(alignment: .leading, spacing: 6) {
             if fragments.isEmpty {
                 Text("（空：这一行不输出内容）").font(.footnote).foregroundStyle(.white.opacity(0.4))
             }
             ForEach(fragments.indices, id: \.self) { index in
-                fragmentRow(fragments, index: index)
+                fragmentRow(index)
             }
             Menu("添加片段") {
                 ForEach(FragmentKindSpec.all, id: \.kind) { item in
                     Button(item.label) {
-                        setFragments(keyPath) { $0.append(Fragment(kind: item.kind, text: item.hasText ? "" : nil)) }
+                        var next = fragments
+                        next.append(Fragment(kind: item.kind, text: item.hasText ? "" : nil))
+                        commit(next)
                     }
                 }
             }
@@ -281,7 +302,7 @@ private struct TargetEditor: View {
         }
     }
 
-    private func fragmentRow(_ fragments: [Fragment], index: Int) -> some View {
+    private func fragmentRow(_ index: Int) -> some View {
         let fragment = fragments[index]
         return HStack(spacing: 8) {
             Text(kindLabel(fragment.kind))
@@ -290,11 +311,11 @@ private struct TargetEditor: View {
                 .frame(width: 72, alignment: .leading)
             if hasText(fragment.kind) {
                 TextField("文本", text: Binding(
-                    get: { draft.layout?[keyPath: keyPath].map { $0.count > index ? $0[index].text ?? "" : "" } ?? "" },
+                    get: { fragment.text ?? "" },
                     set: { newValue in
-                        setFragments(keyPath) {
-                            if $0.indices.contains(index) { $0[index].text = newValue }
-                        }
+                        var next = fragments
+                        if next.indices.contains(index) { next[index].text = newValue }
+                        commit(next)
                     }
                 ))
                 .font(.footnote)
@@ -302,13 +323,13 @@ private struct TargetEditor: View {
             }
             Spacer()
             HStack(spacing: 2) {
-                Button { if index > 0 { setFragments(keyPath) { $0.swapAt(index, index - 1) } } } label: {
+                Button { if index > 0 { var next = fragments; next.swapAt(index, index - 1); commit(next) } } label: {
                     Image(systemName: "chevron.up")
                 }
-                Button { if index < fragments.count - 1 { setFragments(keyPath) { $0.swapAt(index, index + 1) } } } label: {
+                Button { if index < fragments.count - 1 { var next = fragments; next.swapAt(index, index + 1); commit(next) } } label: {
                     Image(systemName: "chevron.down")
                 }
-                Button { setFragments(keyPath) { if $0.indices.contains(index) { $0.remove(at: index) } } } label: {
+                Button { var next = fragments; if next.indices.contains(index) { next.remove(at: index) }; commit(next) } label: {
                     Image(systemName: "xmark")
                 }
                 .foregroundStyle(Theme.danger)
