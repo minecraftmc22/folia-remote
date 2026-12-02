@@ -15,7 +15,7 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 9
-        versionName = "1.6.0"
+        versionName = "1.5.1"
         vectorDrawables { useSupportLibrary = true }
     }
 
