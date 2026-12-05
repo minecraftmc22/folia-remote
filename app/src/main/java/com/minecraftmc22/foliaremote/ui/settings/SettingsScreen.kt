@@ -259,6 +259,41 @@ fun SettingsScreen(
             }
         }
 
+        // 「忽略电池优化」：遥控靠后台长连接保持实时，Doze 会把连接掐断，
+        // 表现就是锁屏一会儿后手机上的歌不更新。这里引导用户把本 App 加进白名单。
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val powerManager = remember {
+            context.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+        }
+        val ignoringBattery = powerManager.isIgnoringBatteryOptimizations(context.packageName)
+        SectionLabel("后台")
+        SettingsCard {
+            Row(
+                Modifier.fillMaxWidth().clickable(enabled = !ignoringBattery) {
+                    val intent = android.content.Intent(
+                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    ).setData(android.net.Uri.parse("package:${context.packageName}"))
+                    runCatching { context.startActivity(intent) }
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("忽略电池优化", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        if (ignoringBattery) "已忽略：锁屏 / 后台时遥控连接更稳定" else
+                            "系统省电策略会掐断后台连接，锁屏一会儿歌曲就不更新了。点这里申请加入白名单",
+                        color = if (ignoringBattery) LocalAccent.current else Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text(
+                    if (ignoringBattery) "已忽略" else "去设置",
+                    color = if (ignoringBattery) LocalAccent.current else Color(0xFF9CC4FF),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+
         SectionLabel("歌词")
         SettingsCard {
             Row(

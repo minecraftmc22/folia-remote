@@ -79,6 +79,8 @@ data class StateMessage(
     val state: String = "stopped", // playing / paused / stopped
     val position: Double = 0.0,
     val duration: Double = 0.0,
+    /** 当前这首是否被喜欢（模组 1.7.0 起）。null 表示电脑端没说（旧模组），手机就不显示红心。 */
+    val liked: Boolean? = null,
     val coverUrl: String? = null,
     val songId: String? = null,
     val lyrics: List<LineDto> = emptyList(),
@@ -102,6 +104,20 @@ data class CommandMessage(
     val clickThrough: Boolean? = null,
     /** `window` 用：电脑端主窗口是否置顶。 */
     val alwaysOnTop: Boolean? = null,
+    /** `removeQueue` 用：要删掉的那些队列位置。 */
+    val indexes: List<Int>? = null,
+    /** `removeQueue` 用：手机看到的队列版本（电脑端核对，变了就整体拒绝）。 */
+    val version: String? = null,
+    /** `searchOnline` 用：搜索词。 */
+    val query: String? = null,
+    /** `searchOnline` 用：指定在线音源（留空用电脑端当前选中的）。 */
+    val providerId: String? = null,
+    /** `playSearch` 用：对应那次搜索结果的句柄。 */
+    val searchId: String? = null,
+    /** `playSearch` 用：结果里的第几首；`enqueue=true` 时是加入队列而不是直接播。 */
+    val enqueue: Boolean? = null,
+    /** `setLyricStyle` 用：电脑端歌词样式（宿主可视化模式）的 id。 */
+    val id: String? = null,
 )
 
 /**
@@ -145,6 +161,59 @@ data class QueueMessage(
     /** 队列来源：queue / fm / stage。 */
     val queueKind: String = "queue",
     val version: String = "",
+    val at: Long = 0L,
+)
+
+/** 电脑端的一个在线音源（宿主 Omni，模组 1.7.0 起）。 */
+@Serializable
+data class OmniProviderDto(
+    @SerialName("id") val id: String = "",
+    @SerialName("label") val label: String = "",
+    val selected: Boolean = false,
+)
+
+/** 在线搜索结果里的一首。字段压成一个字母（与队列同一套约定）。 */
+@Serializable
+data class OmniSongDto(
+    @SerialName("i") val index: Int = 0,
+    @SerialName("t") val title: String = "",
+    @SerialName("a") val artist: String = "",
+    @SerialName("r") val album: String = "",
+)
+
+/**
+ * 在线搜索的应答（`kind` 固定是 "omni"，模组 1.7.0 起）。
+ * 播放/加队列要拿 `searchId + index` 发 `playSearch`——歌曲句柄留在电脑端，手机只拿到展示字段。
+ * 旧模组 / 宿主没有 Omni（Folium 1.7 之前）时 `error = "omni-unavailable"`。
+ */
+@Serializable
+data class OmniMessage(
+    val kind: String = "omni",
+    val searchId: String = "",
+    val query: String = "",
+    val providers: List<OmniProviderDto> = emptyList(),
+    val results: List<OmniSongDto> = emptyList(),
+    val hasMore: Boolean = false,
+    val error: String = "",
+    val at: Long = 0L,
+)
+
+/** 电脑端的一个歌词样式（宿主可视化/歌词动画模式）。 */
+@Serializable
+data class LyricStyleDto(
+    val id: String = "",
+    val label: String = "",
+    val kind: String = "",
+)
+
+/** 电脑端歌词样式列表 + 当前值（`kind` 固定是 "lyricStyles"，模组 1.7.0 起）。 */
+@Serializable
+data class LyricStylesMessage(
+    val kind: String = "lyricStyles",
+    /** 电脑端不支持（旧宿主）时是 false，手机端收起入口。 */
+    val available: Boolean = false,
+    val current: String = "",
+    val styles: List<LyricStyleDto> = emptyList(),
     val at: Long = 0L,
 )
 
@@ -289,6 +358,8 @@ sealed interface ServerEvent {
     data class Queue(val queue: QueueMessage) : ServerEvent
     data class Window(val window: WindowMessage) : ServerEvent
     data class Theme(val theme: ThemeMessage) : ServerEvent
+    data class Omni(val omni: OmniMessage) : ServerEvent
+    data class LyricStyles(val styles: LyricStylesMessage) : ServerEvent
     data class Revoked(val reason: String) : ServerEvent
     data object Unknown : ServerEvent
 }
@@ -320,6 +391,10 @@ fun parseServerEvent(text: String): ServerEvent = try {
         "window" -> ServerEvent.Window(RemoteJson.decodeFromString<WindowMessage>(text))
         // 主题跟随（模组 1.6.6+）：只带三个颜色串，同样不能当 state 解析。
         "theme" -> ServerEvent.Theme(RemoteJson.decodeFromString<ThemeMessage>(text))
+        // 在线搜索的应答（模组 1.7.0+）：展示字段 + searchId，不能当 state 解析。
+        "omni" -> ServerEvent.Omni(RemoteJson.decodeFromString<OmniMessage>(text))
+        // 电脑端歌词样式（模组 1.7.0+）。
+        "lyricStyles" -> ServerEvent.LyricStyles(RemoteJson.decodeFromString<LyricStylesMessage>(text))
         "revoked" -> ServerEvent.Revoked((root["reason"] as? JsonPrimitive)?.contentOrNull ?: "revoked")
         else -> {
             val message = parseStateMessage(text)

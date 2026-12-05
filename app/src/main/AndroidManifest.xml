@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 应用内更新：下载完 APK 后拉起系统安装器。仍需用户在本机允许「安装未知应用」。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 「忽略电池优化」：设置页里用户主动申请，避免 Doze 把后台的遥控长连接掐断。 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 

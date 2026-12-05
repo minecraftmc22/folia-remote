@@ -61,6 +61,9 @@ class MainActivity : ComponentActivity() {
     /** 深链配对参数用状态存：App 已经在前台时从外部扫码进来，onNewIntent 也要能触发配对。 */
     private val deepLinkState = mutableStateOf<Triple<String, Int, String>?>(null)
 
+    /** setContent 里拿到的 ViewModel：onResume 时让连接状态对齐电脑端现状（见 onAppForeground）。 */
+    private var viewModel: RemoteViewModel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -77,6 +80,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             FoliaRemoteTheme {
                 val vm: RemoteViewModel = viewModel()
+                viewModel = vm
                 val ui by vm.ui.collectAsStateWithLifecycle()
                 val app by vm.app.collectAsStateWithLifecycle()
                 val notice by vm.notice.collectAsStateWithLifecycle()
@@ -227,6 +231,12 @@ class MainActivity : ComponentActivity() {
                 } // Box
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 回前台把歌曲/进度对齐到电脑端现状：后台期间错过的换歌在这里补上（修「回前台还是旧歌」）。
+        viewModel?.onAppForeground()
     }
 
     override fun onNewIntent(intent: Intent) {

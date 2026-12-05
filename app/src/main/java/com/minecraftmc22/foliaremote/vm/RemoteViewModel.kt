@@ -17,7 +17,9 @@ import com.minecraftmc22.foliaremote.data.local.SettingsStore
 import com.minecraftmc22.foliaremote.data.protocol.CommandMessage
 import com.minecraftmc22.foliaremote.data.protocol.ConfigMessage
 import com.minecraftmc22.foliaremote.data.protocol.ConfigPatch
+import com.minecraftmc22.foliaremote.data.protocol.LyricStylesMessage
 import com.minecraftmc22.foliaremote.data.protocol.LineDto
+import com.minecraftmc22.foliaremote.data.protocol.OmniMessage
 import com.minecraftmc22.foliaremote.data.protocol.PhoneLinesDto
 import com.minecraftmc22.foliaremote.data.protocol.ThemeMessage
 import com.minecraftmc22.foliaremote.data.protocol.DEFAULT_ACCENT
@@ -72,6 +74,10 @@ data class PlayerUiState(
      * 旧模组没推时保持 JES 默认绿。
      */
     val accentColor: Long = DEFAULT_ACCENT,
+    /** 当前这首是否被喜欢（模组 1.7.0 起随 state 下发）。 */
+    val liked: Boolean = false,
+    /** 电脑端支持「喜欢」吗：旧模组不下发 liked 字段，这时不显示红心按钮。 */
+    val likeSupported: Boolean = false,
 )
 
 /** 设置页/关于页要用的一次性提示（配对失败、被电脑端撤销等）。 */
@@ -121,6 +127,14 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     /** 电脑端的播放队列（手机「播放列表」页）。null 表示还没拿到。 */
     private val _queue = MutableStateFlow<QueueMessage?>(null)
     val queue: StateFlow<QueueMessage?> = _queue.asStateFlow()
+
+    /** 在线搜索的最近一次结果（「在线搜索」对话框）。 */
+    private val _omni = MutableStateFlow<OmniMessage?>(null)
+    val omni: StateFlow<OmniMessage?> = _omni.asStateFlow()
+
+    /** 电脑端歌词样式列表 + 当前值（播放页「歌词样式」选择）。 */
+    private val _lyricStyles = MutableStateFlow<LyricStylesMessage?>(null)
+    val lyricStyles: StateFlow<LyricStylesMessage?> = _lyricStyles.asStateFlow()
 
     /** 应用内更新（查版本、下载、安装）。 */
     private val _update = MutableStateFlow(UpdateState())
@@ -312,6 +326,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
             )
             is ServerEvent.Revoked -> onRevoked(event.reason)
             is ServerEvent.Theme -> onTheme(event.theme)
+            is ServerEvent.Omni -> _omni.value = event.omni
+            is ServerEvent.LyricStyles -> _lyricStyles.value = event.styles
             ServerEvent.Unknown -> Unit
         }
     }
@@ -399,6 +415,9 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
             playing = lastPlaying,
             positionSec = if (hasSong) position else 0.0,
             durationSec = if (hasSong) duration else 0.0,
+            // 喜欢状态：电脑端说了才算（null = 旧模组没这字段，保持现状并记住「不支持」）。
+            liked = message.liked ?: _ui.value.liked,
+            likeSupported = _ui.value.likeSupported || message.liked != null,
             coverUrl = message.coverUrl,
             coverProxyUrl = message.coverUrl?.let { repository.coverUrl(it) },
             lyrics = if (hasSong) message.lyrics else emptyList(),
@@ -575,6 +594,87 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    // ------------------------------------------------------------------ 播放列表 / 在线 / 样式（1.6.0）
+
+    /** 「随机播放」：让电脑端把整个队列打乱（当前这首保持在第一位）。 */
+    fun shuffleQueue() = sendCommand("shuffle")
+
+    /** 「喜欢」：切换当前这首的喜欢状态，电脑端执行完会回推新的 liked。 */
+    fun toggleLike() = sendCommand("like")
+
+    /**
+     * 从队列里删掉若干首。带上手机看到的队列版本：队列刚在别处被改过时
+     * 电脑端会整体拒绝（不会删错行），并回推一份真队列让界面回到现状。
+     */
+    fun removeQueueItems(indexes: List<Int>) {
+        if (indexes.isEmpty()) return
+        repository.sendCommand(
+            CommandMessage(
+                type = "removeQueue",
+                indexes = indexes,
+                version = _queue.value?.version.orEmpty(),
+            ),
+        )
+    }
+
+    /** 在线搜索（宿主 Omni 源，需要电脑端模组 1.7.0+ / Folia 1.7+）。 */
+    fun searchOnline(query: String, providerId: String? = null) {
+        val text = query.trim()
+        if (text.isEmpty()) return
+        repository.sendCommand(
+            CommandMessage(type = "searchOnline", query = text, providerId = providerId?.ifBlank { null }),
+        )
+    }
+
+    /** 播放 / 加入队列搜索结果里的一首（歌曲句柄留在电脑端，这里只回传 searchId + 序号）。 */
+    fun playSearchResult(searchId: String, index: Int, enqueue: Boolean) {
+        if (searchId.isBlank()) return
+        repository.sendCommand(
+            CommandMessage(type = "playSearch", searchId = searchId, index = index, enqueue = enqueue),
+        )
+    }
+
+    /** 要一份电脑端歌词样式列表（打开「歌词样式」选择时调）。 */
+    fun requestLyricStyles() {
+        repository.sendCommand(CommandMessage(type = "lyricStyles"))
+    }
+
+    /** 切换电脑端歌词样式（宿主可视化模式）。 */
+    fun setLyricStyle(id: String) {
+        if (id.isBlank()) return
+        repository.sendCommand(CommandMessage(type = "setLyricStyle", id = id))
+    }
+
+    /**
+     * 回到前台：把状态对齐到电脑端现状。
+     *
+     * 后台期间（Doze 掐网、电脑端单方面断开）可能错过换歌；更糟的是「看着连着、实际早收不到帧」
+     * 的半死连接——OkHttp 的 ping 要十几秒才判死，退避重连最长要等 30 秒，界面就一直停在旧歌上。
+     * 所以回前台时：连接不健康就立即重连，健康也拉一次全量快照兜底。
+     */
+    fun onAppForeground() {
+        val active = _app.value.active ?: return
+        if (active.token.isBlank()) return
+        when (_ui.value.connection) {
+            is ConnectionState.Connected -> {
+                val stale = System.currentTimeMillis() - repository.lastMessageAtMs > STALE_THRESHOLD_MS
+                if (stale) {
+                    repository.configure(active.host, active.port, active.token, active.deviceName)
+                    repository.connect()
+                } else {
+                    repository.fetchSnapshot()
+                }
+            }
+            is ConnectionState.Connecting -> Unit
+            else -> {
+                // 断着 / 上次失败：立即重连，别等退避计时器。
+                repository.configure(active.host, active.port, active.token, active.deviceName)
+                repository.connect()
+                RemoteMediaSessionService.start(getApplication())
+            }
+        }
+    }
+
     /** 歌词翻译开关（本机设置，不影响电脑端）。 */
     fun setShowTranslation(value: Boolean) {
         val next = _app.value.copy(showTranslation = value)
@@ -707,5 +807,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val TAG = "RemoteViewModel"
+        /** 「连接健康」的判定：超过这么久没收到任何帧就当半死，回前台时强制重连。 */
+        private const val STALE_THRESHOLD_MS = 15_000L
     }
 }

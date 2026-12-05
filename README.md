@@ -58,10 +58,18 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 - 控制：`{type: toggle|play|pause|next|previous|seek|setVolume}` 经 WS（或 `POST /api/command`）
 - 电脑端窗口：`{type:"window", clickThrough?, alwaysOnTop?}` 改电脑上 Folia 主窗口的穿透 / 置顶；电脑端回一条 `kind=window {available, clickThrough, alwaysOnTop}`（`available:false` 表示这版模组碰不到窗口，手机就不显示那两个按钮）。**模组 v1.6.5 起恒为 `available:false`**——Folia 没有公开的窗口接口，模组不再调用它的私有桥；协议保留，等宿主提供公开接口后可以直接接上
 - 播放列表：`{type:"queue"}` 要队列 → 电脑端回一条 `kind=queue`（`items[{i,t,a,r}]` + `length/currentIndex/queueKind`，最多 500 条）；`{type:"playItem", index, ref}` 点歌
+- 队列操作（模组 1.7.0+）：`{type:"shuffle"}` 随机打乱；`{type:"removeQueue", indexes, version}` 批量删除
+  （电脑端读队列 → 过滤 → `replaceQueue` 原子替换，版本不符整体拒绝）
+- 喜欢（模组 1.7.0+）：`state` 带 `liked`；`{type:"like"}` 切换（电脑端 `toggleLike`，与宿主播放页一致）
+- 在线搜索（模组 1.7.0+，宿主 Omni）：`{type:"searchOnline", query, providerId?}` → 电脑端回 `kind=omni`
+  （providers / results / searchId）；`{type:"playSearch", searchId, index, enqueue?}` 播放或加队列
+  （歌曲句柄留在电脑端，手机只拿展示字段）
+- 歌词样式（模组 1.7.0+）：`{type:"lyricStyles"}` 要列表 → `kind=lyricStyles`（styles / current / available）；
+  `{type:"setLyricStyle", id}` 切换宿主可视化模式
 - 局域网发现：手机往 UDP **47823** 广播 `{"folia":"remote.discover","v":1}`，电脑端只回给发信人一条
   `{"folia":"remote.announce","name","host","port","version","devices","needsCode":true}`；
   announce 里没有任何 token 或配对码——发现只解决「在哪儿」，配对仍然要码
-- 封面：`GET /api/cover?token=&url=` 由电脑端代理
+- 封面：`GET /api/cover?token=&url=` 由电脑端代理（1.7.0 起只代理当前歌曲的封面地址）
 - 手机端三行：`state`/`position` 消息里的 `phone: {title, artist, album}`，由电脑端用片段引擎渲染；为 `null` 时手机用歌曲原本的三行
 - 配置：`GET /api/settings` 读当前 SMTC 编排与选项，`POST /api/settings {layout?, options?}` 提交补丁（由电脑端校验落盘后回推 `kind=config`）
 - 撤销：电脑端撤销设备时先发 `{kind:"revoked",reason:"revoked-by-host"}` 再断开；手机据此清本地配对。手机主动删电脑走 `POST /api/unpair`
@@ -71,6 +79,11 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 ## 版本
 
 > Android 用 `v*` tag，iOS 用 `ios-v*` tag，两条线各自独立发版；应用内更新只查 Android。
+
+- **1.6.0**（Android）：**修「回前台不刷新」**（后台连接被 Doze 掐成半死 / 退避重连没轮到时，界面停在旧歌——
+  回前台检查连接新鲜度，过期立即重连并拉快照）+ 设置**「忽略电池优化」** + 播放列表
+  **随机打乱 / 站内搜索 / 长按多选批量删除 / 在线搜索添加** + 播放页**喜欢红心**与**电脑端歌词样式选择**。
+  新功能需要电脑端模组 **v1.7.0+**，旧模组下相关按钮自动隐藏。
 
 - **1.5.3**（Android）：修**应用内更新误检 iOS 版本**——仓库同时发 Android（`v*`）和 iOS（`ios-v*`）两端，旧版用 `/releases/latest` 会把更晚发布的 iOS Release 当最新（`ios-v1.6.1` 去不掉前缀还被抠出版本号 1.6.1）。现在只认 tag 为 `v数字.数字.数字` 且带 APK 的 Release，iOS 直接跳过。
 

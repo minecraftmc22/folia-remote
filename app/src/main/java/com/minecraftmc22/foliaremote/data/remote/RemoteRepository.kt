@@ -75,6 +75,13 @@ class RemoteRepository(
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError
 
+    /**
+     * 最近一次收到服务器任何消息（WS 帧 / 连接成功）的时间。回前台时用它判断连接是不是
+     * 「看着连着、实际早收不到帧」的半死状态（Doze 掐网、电脑端单方面断开都可能造成）。
+     */
+    var lastMessageAtMs: Long = 0L
+        private set
+
     fun configure(host: String, port: Int, token: String, deviceName: String) {
         this.host = host
         this.port = port
@@ -169,11 +176,13 @@ class RemoteRepository(
                 if (generation != connectionGeneration) return
                 backoffMs = 1000L
                 _lastError.value = null
+                lastMessageAtMs = System.currentTimeMillis()
                 onConnection(ConnectionState.Connected(host, port))
                 fetchSnapshot()
             }
             override fun onMessage(ws: WebSocket, text: String) {
                 if (generation != connectionGeneration) return
+                lastMessageAtMs = System.currentTimeMillis()
                 onEvent(parseServerEvent(text))
             }
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {

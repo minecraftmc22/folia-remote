@@ -31,11 +31,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Mouse
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QueueMusic
@@ -44,13 +50,16 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.Subject
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -122,6 +131,8 @@ fun PlayerScreen(
     // 封面优先用 ViewModel 经电脑端代理下载好的位图（失败时退回代理 URL，再退回原始 URL）。
     val coverModel: Any? = state.coverBitmap ?: state.coverProxyUrl ?: state.coverUrl
     val landscape = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
+    // 电脑端歌词样式选择（模组 1.7.0+）：竖屏在底部胶囊行、横屏在歌词栏标题上，共用这一张表。
+    var showLyricStyles by remember { mutableStateOf(false) }
 
     // 屏幕常亮：FLAG_KEEP_SCREEN_ON 挂在播放页的组合生命周期上——离开播放页（设置 / 队列 / 歌词页）
     // onDispose 会把标志摘掉，其他页面不受影响。设置里关掉时这里也立刻收效，不用重启页面。
@@ -145,6 +156,7 @@ fun PlayerScreen(
                 onOpenLyrics = onOpenLyrics,
                 onOpenQueue = onOpenQueue,
                 onOpenSettings = onOpenSettings,
+                onOpenLyricStyles = { showLyricStyles = true },
             )
         } else {
             PortraitContent(
@@ -155,7 +167,12 @@ fun PlayerScreen(
                 onOpenLyrics = onOpenLyrics,
                 onOpenQueue = onOpenQueue,
                 onOpenSettings = onOpenSettings,
+                onOpenLyricStyles = { showLyricStyles = true },
             )
+        }
+
+        if (showLyricStyles) {
+            LyricStylesSheet(vm = vm, onDismiss = { showLyricStyles = false })
         }
     }
 }
@@ -210,6 +227,7 @@ private fun PortraitContent(
     onOpenLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenLyricStyles: () -> Unit,
 ) {
     // 竖屏一般放得下，但小屏 + 大字体缩放时也会超，加个滚动兜底，不裁控件。
     Column(
@@ -228,7 +246,7 @@ private fun PortraitContent(
         )
         ProgressBlock(vm, state)
         Controls(vm, backdrop, state, onOpenQueue = onOpenQueue)
-        BottomLinks(backdrop, onOpenLyrics, onOpenQueue, onOpenSettings)
+        BottomLinks(backdrop, onOpenLyrics, onOpenQueue, onOpenSettings, onOpenLyricStyles)
     }
 }
 
@@ -249,6 +267,7 @@ private fun LandscapeContent(
     onOpenLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenLyricStyles: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -300,6 +319,13 @@ private fun LandscapeContent(
                         "点一行跳转",
                         color = Color.White.copy(alpha = 0.32f),
                         style = MaterialTheme.typography.labelSmall,
+                    )
+                    Text(
+                        "样式",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.clickable { onOpenLyricStyles() }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
                     Text(
                         "全屏",
@@ -567,6 +593,17 @@ private fun Controls(
             }
             Spacer(Modifier.width(if (compact) 2.dp else 6.dp))
         }
+        // 「喜欢」当前这首（电脑端模组 1.7.0+ 才有；旧模组收不到 liked 字段，按钮不显示）。
+        if (state.likeSupported) {
+            IconButton(onClick = { vm.toggleLike() }, modifier = if (compact) Modifier.size(34.dp) else Modifier.size(40.dp)) {
+                Icon(
+                    if (state.liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    if (state.liked) "取消喜欢" else "喜欢",
+                    tint = if (state.liked) LocalAccent.current else Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.size(if (compact) 20.dp else 24.dp),
+                )
+            }
+        }
         IconButton(onClick = { vm.sendCommand("previous") }, modifier = if (compact) Modifier.size(38.dp) else Modifier) {
             Icon(
                 Icons.Filled.SkipPrevious,
@@ -644,13 +681,14 @@ private fun WindowToggle(
     }
 }
 
-/** 「播放列表 / 歌词」两个胶囊 + 设置文字。竖屏用（横屏这两个入口在左栏胶囊与歌词栏标题上）。 */
+/** 「播放列表 / 歌词 / 歌词样式」三个胶囊 + 设置文字。竖屏用（横屏这两个入口在左栏胶囊与歌词栏标题上）。 */
 @Composable
 private fun BottomLinks(
     backdrop: LayerBackdrop,
     onOpenLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenLyricStyles: () -> Unit,
 ) {
     val pill: @Composable (ImageVector, String, () -> Unit) -> Unit = { icon, text, onClick ->
         Row(
@@ -668,6 +706,7 @@ private fun BottomLinks(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             pill(Icons.Filled.QueueMusic, "播放列表", onOpenQueue)
             pill(Icons.Outlined.Subject, "歌词", onOpenLyrics)
+            pill(Icons.Filled.Palette, "歌词样式", onOpenLyricStyles)
         }
         Text(
             "设置",
@@ -675,6 +714,69 @@ private fun BottomLinks(
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.clickable { onOpenSettings() }.padding(horizontal = 8.dp, vertical = 6.dp),
         )
+    }
+}
+
+/**
+ * 电脑端歌词样式选择（宿主的可视化/歌词动画模式，模组 1.7.0+）。
+ * 打开时向电脑端要一次列表；电脑端在别处切了样式也会推过来，这里的高亮跟着真值走。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LyricStylesSheet(vm: RemoteViewModel, onDismiss: () -> Unit) {
+    val styles by vm.lyricStyles.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.requestLyricStyles() }
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF10192B)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Text("电脑端歌词样式", color = Color.White, style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(8.dp))
+            val data = styles
+            when {
+                data == null -> Text(
+                    "正在读取…",
+                    color = Color.White.copy(alpha = 0.55f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = 24.dp),
+                )
+                !data.available -> Text(
+                    "电脑端不支持切换歌词样式（模组需要 1.7.0+）",
+                    color = Color.White.copy(alpha = 0.55f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = 24.dp),
+                )
+                else -> LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(data.styles, key = { it.id }) { style ->
+                        val isCurrent = style.id == data.current
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .background(
+                                    if (isCurrent) LocalAccent.current.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.05f),
+                                    RoundedCornerShape(12.dp),
+                                )
+                                .clickable { vm.setLyricStyle(style.id) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                style.label.ifBlank { style.id },
+                                color = if (isCurrent) LocalAccent.current else Color.White,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isCurrent) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isCurrent) {
+                                Icon(Icons.Filled.Check, "当前样式", tint = LocalAccent.current, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
