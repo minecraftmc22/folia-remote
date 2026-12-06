@@ -487,9 +487,27 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                         updateMediaSession(positionOverride = next)
                     }
                 }
+                // 后台看门狗：通知/锁屏全靠状态帧刷新，App 在后台时 Doze / 厂商省电会把
+                // WebSocket 掐成「看着连着、实际收不到帧」的半死连接，通知就冻结在旧状态。
+                // 这里在后台也持续巡检：超过 15 秒没收到任何帧就静默重连（不必等用户回前台）。
+                if (_ui.value.connection is ConnectionState.Connected && lastServerAtMs > 0) {
+                    val now = System.currentTimeMillis()
+                    if (now - repository.lastMessageAtMs > STALE_THRESHOLD_MS &&
+                        now - lastHealAtMs > HEAL_INTERVAL_MS
+                    ) {
+                        lastHealAtMs = now
+                        _app.value.active?.let { active ->
+                            repository.configure(active.host, active.port, active.token, active.deviceName)
+                            repository.connect()
+                        }
+                    }
+                }
             }
         }
     }
+
+    /** 上次后台自愈重连的时间，防止看门狗每 200ms 都去撞一次连接。 */
+    private var lastHealAtMs = 0L
 
     private fun loadCover(url: String?) {
         if (url.isNullOrBlank()) {
@@ -843,5 +861,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         private const val TAG = "RemoteViewModel"
         /** 「连接健康」的判定：超过这么久没收到任何帧就当半死，回前台时强制重连。 */
         private const val STALE_THRESHOLD_MS = 15_000L
+
+        /** 看门狗重连的最小间隔：网络真断了也得给重连留够失败的余地。 */
+        private const val HEAL_INTERVAL_MS = 10_000L
     }
 }

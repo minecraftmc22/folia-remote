@@ -87,7 +87,8 @@ struct LyricsPane: View {
         let joined = words.map { $0.text ?? "" }.joined()
         let full = line.text.isEmpty ? joined : line.text
         guard active, words.count > 1, joined == full, !full.isEmpty else {
-            return Text(full.isEmpty ? "♪" : full).foregroundStyle(.white)
+            // 注意这里返回的是 Text：Text.foregroundStyle 要 iOS 17，必须用 foregroundColor（iOS 13+）。
+            return Text(full.isEmpty ? "♪" : full).foregroundColor(.white)
         }
         var result = Text("")
         for word in words {

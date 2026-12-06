@@ -10,6 +10,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -31,6 +32,15 @@ class RemoteMediaSessionService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        // 部分唤醒锁：遥控在后台（锁屏、灭屏）也要持续收电脑端的状态帧来刷新通知/锁屏卡片。
+        // 没有它，Doze / 厂商省电会冻结网络收帧，通知就永远停在后台前那一刻的状态。
+        // 这是前台服务+媒体样式的常规用法，功耗按低频心跳计可忽略；拿到电池优化白名单时系统层面同样豁免。
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$TAG:wake")
+            .apply {
+                setReferenceCounted(false)
+                acquire(WAKE_LOCK_TIMEOUT_MS)
+            }
         if (session == null) {
             session = MediaSessionCompat(this, TAG).apply {
                 setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS)
@@ -112,11 +122,17 @@ class RemoteMediaSessionService : Service() {
     }
 
     override fun onDestroy() {
+        try {
+            wakeLock?.release()
+        } catch (_: Exception) { /* 已经释放过 */ }
+        wakeLock = null
         session?.isActive = false
         session?.release()
         session = null
         super.onDestroy()
     }
+
+    private var wakeLock: PowerManager.WakeLock? = null
 
     companion object {
         private const val TAG = "FoliaRemoteMedia"
@@ -124,6 +140,9 @@ class RemoteMediaSessionService : Service() {
         const val NOTIFICATION_ID = 1001
         const val ACTION_MEDIA = "com.minecraftmc22.foliaremote.MEDIA"
         const val EXTRA_COMMAND = "command"
+
+        /** 唤醒锁上限 12 小时：超时自动释放兜底，防意外泄漏；正常一次遥控用不到这么久。 */
+        private const val WAKE_LOCK_TIMEOUT_MS = 12 * 60 * 60 * 1000L
 
         @Volatile private var session: MediaSessionCompat? = null
         @Volatile private var metaTitle: String? = null
