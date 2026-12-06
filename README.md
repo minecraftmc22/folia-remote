@@ -84,6 +84,10 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 
 > Android 用 `v*` tag，iOS 用 `ios-v*` tag，两条线各自独立发版；应用内更新只查 Android。
 
+- **1.8.1**（iOS 样式对齐）：iOS 界面样式向 Android 看齐——**歌词卡片化**（每行半透明玻璃卡片，
+  当前行强调色底 + 亮字）、**控制条胶囊底座**、横屏连接徽章移到左栏顶部。
+  控制中心「未在播放」问题已在 1.8.0 根治（去掉 `.mixWithOthers`）。Android 无功能改动，仅版本号跟随。
+
 - **1.8.0**（iOS 横屏布局 + 控制中心根治）：iOS 播放页新增**横屏双栏布局**（左歌词、右封面/进度/控制，
   对齐 Android），竖屏右上角「横屏」、横屏右上角「竖屏」切换按钮；
   **控制中心「未在播放」根治**——根因是音频会话带了 `.mixWithOthers`，系统规定可混音会话

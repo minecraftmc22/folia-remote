@@ -50,18 +50,29 @@ struct LyricsPane: View {
         return Button {
             session.send(.seek(seconds: line.start))
         } label: {
+            // 卡片式歌词（对齐 Android 端）：当前行强调色底 + 亮字，其他行半透明玻璃卡片。
             VStack(alignment: .leading, spacing: 3) {
                 Text(line.text.isEmpty ? "♪" : line.text)
                     .font(.body.weight(current ? .semibold : .regular))
-                    .foregroundStyle(current ? session.accentColor : Color.white.opacity(0.55))
+                    .foregroundStyle(current ? Color.white : Color.white.opacity(0.55))
                     .fixedSize(horizontal: false, vertical: true)
                 if showTranslation, let translation = line.translation, !translation.isEmpty {
                     Text(translation)
                         .font(.footnote)
-                        .foregroundStyle(current ? session.accentColor.opacity(0.9) : Color.white.opacity(0.4))
+                        .foregroundStyle(current ? Color.white.opacity(0.75) : Color.white.opacity(0.4))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(current ? session.accentColor.opacity(0.18) : Color.white.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(current ? session.accentColor.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 1)
+            )
         }
         .buttonStyle(.plain)
     }

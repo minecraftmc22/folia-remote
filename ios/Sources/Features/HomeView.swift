@@ -62,10 +62,12 @@ struct HomeView: View {
     private func landscapeBody(width: CGFloat, height: CGFloat) -> some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
+                // 连接徽章放左栏顶部（对齐 Android 横屏）。
                 HStack {
-                    Text("歌词").font(.headline).foregroundStyle(.white)
+                    ConnectionBadge(session: session, server: server, store: store)
                     Spacer()
                 }
+                Text("歌词").font(.headline).foregroundStyle(.white)
                 LyricsPane(session: session, showTranslation: store.settings.showTranslation)
             }
             .frame(maxWidth: .infinity)
@@ -74,7 +76,6 @@ struct HomeView: View {
 
             VStack(spacing: 14) {
                 HStack {
-                    ConnectionBadge(session: session, server: server, store: store)
                     Spacer()
                     orientationButton(target: .portrait)
                 }
@@ -172,28 +173,33 @@ struct HomeView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 28) {
+        // 控制条胶囊底座（对齐 Android 端）：半透明玻璃卡片包住播放控制按钮。
+        HStack(spacing: 32) {
             Button { session.send(.previous) } label: {
-                Image(systemName: "backward.fill").font(.title2)
+                Image(systemName: "backward.fill").font(.title3)
             }
             Button { session.send(.toggle) } label: {
                 Image(systemName: playing ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 62))
+                    .font(.system(size: 54))
             }
             Button { session.send(.next) } label: {
-                Image(systemName: "forward.fill").font(.title2)
+                Image(systemName: "forward.fill").font(.title3)
             }
             // 「喜欢」当前这首（电脑端模组 1.7.0+ 才有；旧模组 liked 为 nil 不显示红心）。
             if session.liked != nil {
                 Button { session.send(.like) } label: {
                     Image(systemName: session.liked == true ? "heart.fill" : "heart")
-                        .font(.title2)
+                        .font(.title3)
                         .foregroundStyle(session.liked == true ? session.accentColor : Color.white)
                 }
             }
         }
         .foregroundStyle(.white)
         .buttonStyle(.plain)
+        .padding(.horizontal, 26)
+        .padding(.vertical, 10)
+        .background(Theme.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
     }
 
     private var links: some View {
