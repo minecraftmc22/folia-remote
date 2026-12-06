@@ -47,11 +47,11 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.ScreenLandscape
-import androidx.compose.material.icons.filled.ScreenPortrait
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.StayCurrentLandscape
+import androidx.compose.material.icons.filled.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.Subject
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -368,7 +368,7 @@ private fun LandscapeContent(
                     // 设置入口放在屏幕右上角，比挂在左栏顶部中间（原来那样）像样得多。
                     IconButton(onClick = onToggleOrientation, modifier = Modifier.size(30.dp)) {
                         Icon(
-                            Icons.Filled.ScreenPortrait,
+                            Icons.Filled.StayCurrentPortrait,
                             contentDescription = "竖屏",
                             tint = Color.White.copy(alpha = 0.6f),
                             modifier = Modifier.size(18.dp),
@@ -420,7 +420,7 @@ private fun TopBar(
                     modifier = if (compact) Modifier.size(34.dp) else Modifier,
                 ) {
                     Icon(
-                        Icons.Filled.ScreenLandscape,
+                        Icons.Filled.StayCurrentLandscape,
                         contentDescription = "横屏",
                         tint = Color.White.copy(alpha = 0.75f),
                         modifier = Modifier.size(if (compact) 20.dp else 22.dp),
