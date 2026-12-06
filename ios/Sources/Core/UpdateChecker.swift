@@ -87,12 +87,16 @@ final class UpdateManager: ObservableObject {
             throw UpdateError.server(code)
         }
         let releases = try JSONDecoder().decode([GitHubRelease].self, from: data)
+        // 不能取「列表里第一个 ios-v」：GitHub 的列表按创建时间倒序，不是按版本号——
+        // 老版本重建过 Release 就会排到真正的最新版前面（ios-v1.9.1 重发时就排到了
+        // ios-v1.10.1 之前，导致 1.10.0 误判「已是最新」）。要在所有候选里取版本号最大的。
+        var best: IOSUpdateInfo?
         for release in releases {
             // 关键：只认 ios-vX.Y.Z，Android 的 vX.Y.Z 在这里被挡掉。
             guard let tag = release.tagName?.trimmingCharacters(in: .whitespaces),
                   let version = normalizeVersion(tag) else { continue }
             guard let asset = release.assets?.first(where: { ($0.name ?? "").hasSuffix(".ipa") }) else { continue }
-            return IOSUpdateInfo(
+            let info = IOSUpdateInfo(
                 version: version,
                 tag: tag,
                 notes: String((release.body ?? "").prefix(8000)),
@@ -100,8 +104,12 @@ final class UpdateManager: ObservableObject {
                 ipaSize: Int64(asset.size ?? 0),
                 publishedAt: release.publishedAt ?? ""
             )
+            if best == nil || compareVersions(version, best!.version) > 0 {
+                best = info
+            }
         }
-        throw UpdateError.noRelease
+        guard let latest = best else { throw UpdateError.noRelease }
+        return latest
     }
 
     enum UpdateError: LocalizedError {

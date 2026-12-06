@@ -5,7 +5,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "1.10.1"
+    MARKETING_VERSION: "1.10.2"
     CURRENT_PROJECT_VERSION: 1
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: ""
@@ -23,7 +23,7 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: Folia 遥控
-        CFBundleShortVersionString: "1.10.1"
+        CFBundleShortVersionString: "1.10.2"
         CFBundleVersion: "1"
         UILaunchScreen: {}
         UIBackgroundModes:
