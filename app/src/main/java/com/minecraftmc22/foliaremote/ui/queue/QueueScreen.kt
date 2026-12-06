@@ -202,7 +202,8 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
                     else -> 0f
                 }
                 if (ratio != 0f) {
-                    val scrolled = listState.scrollBy(ratio * maxScrollPxPerTick)
+                    // dispatchRawDelta：立即滚动指定像素，返回实际滚动量（到头会少滚）。
+                    val scrolled = listState.dispatchRawDelta(ratio * maxScrollPxPerTick)
                     if (scrolled != 0f) advanceDrag(scrolled)
                 }
             }
