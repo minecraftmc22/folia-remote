@@ -157,7 +157,7 @@ struct SettingsView: View {
         case .checking: return "正在查询 GitHub 最新版本…"
         case .upToDate: return "已是最新版本（\(AppInfo.version)）"
         case .failed(let msg): return "检查失败：\(msg)（点按重试）"
-        case .available(let info): return "当前 \(AppInfo.version)，点按查看更新内容并安装"
+        case .available: return "当前 \(AppInfo.version)，点按查看更新内容并安装"
         }
     }
 

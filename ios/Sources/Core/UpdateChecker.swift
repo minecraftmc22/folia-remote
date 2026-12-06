@@ -4,7 +4,6 @@ import UIKit
 /** 一个可用的 iOS 新版本。 */
 struct IOSUpdateInfo: Identifiable, Equatable {
     let id = UUID()
-    let id = UUID()
     /** 去掉 `ios-v` 前缀的版本号，例如 `1.9.1`。 */
     let version: String
     /** Release 的原始 tag，例如 `ios-v1.9.1`。 */
@@ -48,7 +47,7 @@ final class UpdateManager: ObservableObject {
     /** 本次启动已经自动查过一次了，别每次回前台都打 GitHub API。 */
     private var autoCheckedThisLaunch = false
 
-    private let api = "https://api.github.com/repos/minecraftmc22/folia-remote/releases?per_page=50"
+    private static let api = "https://api.github.com/repos/minecraftmc22/folia-remote/releases?per_page=50"
 
     /** 当前安装的版本号（CFBundleShortVersionString）。 */
     var currentVersion: String { AppInfo.version }
