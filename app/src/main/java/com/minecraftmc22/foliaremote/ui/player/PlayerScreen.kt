@@ -4,6 +4,7 @@ import com.minecraftmc22.foliaremote.ui.theme.LocalAccent
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
@@ -46,6 +47,8 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.ScreenLandscape
+import androidx.compose.material.icons.filled.ScreenPortrait
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -114,6 +117,19 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 /**
+ * 竖屏/横屏按钮：强制锁到指定方向（requestedOrientation）。
+ * 一旦用按钮锁过方向，系统自动旋转会被它接管——想转回去就按对面那个按钮，
+ * 行为可预期，不会出现「按了竖屏但手机横着握着所以没反应」。
+ */
+private fun setOrientation(activity: Activity, landscape: Boolean) {
+    activity.requestedOrientation = if (landscape) {
+        ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    } else {
+        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+}
+
+/**
  * 播放页：整页背景是一层封面（模糊），所有玻璃控件浮在同一个 backdrop 上。
  * 背景内容必须先画，再画玻璃控件——drawBackdrop 会把背景录进去。
  *
@@ -139,10 +155,15 @@ fun PlayerScreen(
     // 屏幕常亮：FLAG_KEEP_SCREEN_ON 挂在播放页的组合生命周期上——离开播放页（设置 / 队列 / 歌词页）
     // onDispose 会把标志摘掉，其他页面不受影响。设置里关掉时这里也立刻收效，不用重启页面。
     val keepScreenOn = vm.app.collectAsStateWithLifecycle().value.keepScreenOn
-    val window = LocalView.current.context.findActivity()?.window
+    val activity = LocalView.current.context.findActivity()
+    val window = activity?.window
     DisposableEffect(window, keepScreenOn) {
         if (keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+    // 竖屏右上角「横屏」/ 横屏右上角「竖屏」。
+    val toggleOrientation: (Boolean) -> Unit = { landscape ->
+        activity?.let { setOrientation(it, landscape) }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -159,6 +180,7 @@ fun PlayerScreen(
                 onOpenQueue = onOpenQueue,
                 onOpenSettings = onOpenSettings,
                 onOpenLyricStyles = { showLyricStyles = true },
+                onToggleOrientation = { toggleOrientation(true) },
             )
         } else {
             PortraitContent(
@@ -170,6 +192,7 @@ fun PlayerScreen(
                 onOpenQueue = onOpenQueue,
                 onOpenSettings = onOpenSettings,
                 onOpenLyricStyles = { showLyricStyles = true },
+                onToggleOrientation = { toggleOrientation(false) },
             )
         }
 
@@ -230,6 +253,7 @@ private fun PortraitContent(
     onOpenQueue: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenLyricStyles: () -> Unit,
+    onToggleOrientation: () -> Unit,
 ) {
     // 竖屏一般放得下，但小屏 + 大字体缩放时也会超，加个滚动兜底，不裁控件。
     Column(
@@ -238,7 +262,11 @@ private fun PortraitContent(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        TopBar(state.connection, backdrop, compact = false, onOpenSettings = onOpenSettings)
+        TopBar(
+            state.connection, backdrop, compact = false,
+            onOpenSettings = onOpenSettings,
+            onToggleOrientation = onToggleOrientation,
+        )
         SwipeableTrack(
             vm = vm,
             backdrop = backdrop,
@@ -270,6 +298,7 @@ private fun LandscapeContent(
     onOpenQueue: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenLyricStyles: () -> Unit,
+    onToggleOrientation: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -337,6 +366,14 @@ private fun LandscapeContent(
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
                     // 设置入口放在屏幕右上角，比挂在左栏顶部中间（原来那样）像样得多。
+                    IconButton(onClick = onToggleOrientation, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            Icons.Filled.ScreenPortrait,
+                            contentDescription = "竖屏",
+                            tint = Color.White.copy(alpha = 0.6f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                     IconButton(onClick = onOpenSettings, modifier = Modifier.size(30.dp)) {
                         Icon(
                             Icons.Filled.Settings,
@@ -367,6 +404,7 @@ private fun TopBar(
     backdrop: LayerBackdrop,
     compact: Boolean,
     onOpenSettings: (() -> Unit)?,
+    onToggleOrientation: (() -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth(),
@@ -374,14 +412,30 @@ private fun TopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ConnectionBadge(connection, backdrop, compact)
-        if (onOpenSettings != null) {
-            IconButton(onClick = onOpenSettings, modifier = if (compact) Modifier.size(34.dp) else Modifier) {
-                Icon(
-                    Icons.Filled.Settings,
-                    contentDescription = "设置",
-                    tint = Color.White.copy(alpha = 0.75f),
-                    modifier = Modifier.size(if (compact) 20.dp else 22.dp),
-                )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // 竖屏右上角的「横屏」按钮：手机横过来还不转的话（锁了竖转），点一下直接进横屏布局。
+            if (onToggleOrientation != null) {
+                IconButton(
+                    onClick = onToggleOrientation,
+                    modifier = if (compact) Modifier.size(34.dp) else Modifier,
+                ) {
+                    Icon(
+                        Icons.Filled.ScreenLandscape,
+                        contentDescription = "横屏",
+                        tint = Color.White.copy(alpha = 0.75f),
+                        modifier = Modifier.size(if (compact) 20.dp else 22.dp),
+                    )
+                }
+            }
+            if (onOpenSettings != null) {
+                IconButton(onClick = onOpenSettings, modifier = if (compact) Modifier.size(34.dp) else Modifier) {
+                    Icon(
+                        Icons.Filled.Settings,
+                        contentDescription = "设置",
+                        tint = Color.White.copy(alpha = 0.75f),
+                        modifier = Modifier.size(if (compact) 20.dp else 22.dp),
+                    )
+                }
             }
         }
     }
