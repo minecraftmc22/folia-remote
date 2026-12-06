@@ -52,9 +52,8 @@ struct LyricsPane: View {
         } label: {
             // 卡片式歌词（对齐 Android 端）：当前行强调色底 + 亮字，其他行半透明玻璃卡片。
             VStack(alignment: .leading, spacing: 3) {
-                Text(line.text.isEmpty ? "♪" : line.text)
+                lyricText(line, active: current)
                     .font(.body.weight(current ? .semibold : .regular))
-                    .foregroundStyle(current ? Color.white : Color.white.opacity(0.55))
                     .fixedSize(horizontal: false, vertical: true)
                 if showTranslation, let translation = line.translation, !translation.isEmpty {
                     Text(translation)
@@ -75,6 +74,33 @@ struct LyricsPane: View {
             )
         }
         .buttonStyle(.plain)
+    }
+
+    /**
+     * 逐词高亮（对齐 Android 端 buildLyricText）：当前时间落在词的 [startTime, endTime)
+     * 内则该词加粗亮起，唱过的词变暗、没唱的次亮。
+     * 只在「这一行是当前行」且词序列能拼回整行原文时逐词（西文歌词词不带空格，
+     * 只有 fullText 里有，对不上时整行渲染避免错位）。
+     */
+    private func lyricText(_ line: LyricLine, active: Bool) -> Text {
+        let words = line.words ?? []
+        let joined = words.map { $0.text ?? "" }.joined()
+        let full = line.text.isEmpty ? joined : line.text
+        guard active, words.count > 1, joined == full, !full.isEmpty else {
+            return Text(full.isEmpty ? "♪" : full).foregroundStyle(.white)
+        }
+        var result = Text("")
+        for word in words {
+            let end = word.endTime ?? 0
+            let start = word.startTime ?? 0
+            let done = session.position >= end
+            let currentWord = session.position >= start && session.position < end
+            var piece = Text(word.text ?? "")
+                .foregroundColor(currentWord ? .white : Color.white.opacity(done ? 0.55 : 0.85))
+            if currentWord { piece = piece.bold() }
+            result = result + piece
+        }
+        return result
     }
 }
 

@@ -5,7 +5,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "1.8.1"
+    MARKETING_VERSION: "1.9.0"
     CURRENT_PROJECT_VERSION: 1
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: ""
@@ -18,11 +18,12 @@ targets:
     deploymentTarget: "15.0"
     sources:
       - path: Sources
+      - path: Assets.xcassets
     info:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: Folia 遥控
-        CFBundleShortVersionString: "1.8.1"
+        CFBundleShortVersionString: "1.9.0"
         CFBundleVersion: "1"
         UILaunchScreen: {}
         UIBackgroundModes:
@@ -40,3 +41,4 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.minecraftmc22.foliaremote.ios
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

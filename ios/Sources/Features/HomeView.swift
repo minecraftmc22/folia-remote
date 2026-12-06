@@ -136,6 +136,18 @@ struct HomeView: View {
         .aspectRatio(1, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 18))
         .frame(maxWidth: 320)
+        // 点封面 = 播放/暂停，左右滑 = 上/下一首（对齐 Android）。
+        .contentShape(RoundedRectangle(cornerRadius: 18))
+        .onTapGesture { session.send(.toggle) }
+        .gesture(swipeGesture)
+    }
+
+    /** 横向轻扫：左滑下一首、右滑上一首（竖直或短距滑动不触发，不干扰 Slider）。 */
+    private var swipeGesture: some Gesture {
+        DragGesture(minimumDistance: 40).onEnded { value in
+            guard abs(value.translation.width) > abs(value.translation.height) else { return }
+            session.send(value.translation.width < 0 ? .next : .previous)
+        }
     }
 
     private var trackInfo: some View {
@@ -152,6 +164,9 @@ struct HomeView: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { session.send(.toggle) }
+        .gesture(swipeGesture)
     }
 
     private var progressBlock: some View {

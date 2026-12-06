@@ -84,6 +84,11 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 
 > Android 用 `v*` tag，iOS 用 `ios-v*` tag，两条线各自独立发版；应用内更新只查 Android。
 
+- **1.9.0**（iOS 逐词歌词 + 图标 + 手势）：iOS 歌词升级**逐词高亮**（当前词加粗亮起，唱过的变暗、
+  未唱的次亮，数据与 Android 同源）；补上 **App 图标**（与 Android 启动图同款音符）；
+  播放页新增手势——**点封面/歌名 = 播放暂停**，**在封面上左滑 = 下一首、右滑 = 上一首**。
+  Android 无功能改动，仅版本号跟随。
+
 - **1.8.1**（iOS 样式对齐）：iOS 界面样式向 Android 看齐——**歌词卡片化**（每行半透明玻璃卡片，
   当前行强调色底 + 亮字）、**控制条胶囊底座**、横屏连接徽章移到左栏顶部。
   控制中心「未在播放」问题已在 1.8.0 根治（去掉 `.mixWithOthers`）。Android 无功能改动，仅版本号跟随。
