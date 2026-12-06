@@ -1,5 +1,7 @@
 package com.minecraftmc22.foliaremote.ui.queue
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,14 +56,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.minecraftmc22.foliaremote.data.protocol.OmniMessage
@@ -69,6 +76,7 @@ import com.minecraftmc22.foliaremote.data.protocol.QueueItemDto
 import com.minecraftmc22.foliaremote.ui.theme.LocalAccent
 import com.minecraftmc22.foliaremote.vm.RemoteViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 /**
  * 播放列表：电脑端队列的镜像。点一行让电脑播那一首；长按拖动改变播放顺序；
@@ -134,25 +142,37 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
         }
     }
 
-    // 拖动跨过一行就与相邻项交换；松手时根据被拖项的新旧位置发 moveQueue。
+    // 拖动排序：卡片连续跟随手指（dragAccumY 是当前帧还没消费完的位移，也用作卡片位移），
+    // 跨过一整行就与相邻项交换并把位移减掉一行，视觉上像卡片带着其他行滑；松手发 moveQueue。
+    val haptics = LocalHapticFeedback.current
     fun onDragStart(index: Int) {
         draggingIndex = index
         dragAccumY = 0f
+        // 抬起卡片的「嗒」一下震动反馈。
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
     }
-    fun onDrag(dy: Float) {
+    fun advanceDrag(dy: Float) {
         if (draggingIndex < 0) return
         dragAccumY += dy
         val steps = (dragAccumY / rowHeightPx).toInt()
         if (steps == 0) return
         val pos = order.indexOf(draggingIndex)
-        if (pos < 0) return
+        if (pos < 0) {
+            dragAccumY = 0f
+            return
+        }
         val target = (pos + steps).coerceIn(0, order.lastIndex)
         if (target != pos) {
             order.removeAt(pos)
             order.add(target, draggingIndex)
+            dragAccumY -= (target - pos) * rowHeightPx
+        } else {
+            // 顶到列表头/尾：像橡皮筋一样只允许拖出小半行，不做无限位移。
+            val bounce = rowHeightPx * 0.3f
+            dragAccumY = dragAccumY.coerceIn(-bounce, bounce)
         }
-        dragAccumY -= steps * rowHeightPx
     }
+    fun onDrag(dy: Float) = advanceDrag(dy)
     fun onDragEnd() {
         val moved = draggingIndex
         draggingIndex = -1
@@ -160,6 +180,34 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
         if (moved < 0) return
         val to = order.indexOf(moved)
         if (to >= 0) vm.moveQueueItem(moved, to)
+    }
+
+    // 拖到列表上/下边缘时自动慢慢滚动：每 16ms 估一次卡片（=手指）离边缘多近，
+    // 越近滚得越快；把滚动的量也喂进换位逻辑，卡片会一直贴在手指下面。
+    val edgeMarginPx = with(LocalDensity.current) { 64.dp.toPx() }
+    val maxScrollPxPerTick = with(LocalDensity.current) { 10.dp.toPx() }
+    LaunchedEffect(draggingIndex) {
+        if (draggingIndex < 0) return@LaunchedEffect
+        while (isActive) {
+            val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == draggingIndex }
+            if (info != null) {
+                val viewportEnd = listState.layoutInfo.viewportEndOffset.toFloat()
+                // 卡片中心 + 未消费位移 ≈ 手指在视口里的位置。
+                val pointerY = (info.offset + info.size / 2f + dragAccumY).coerceIn(0f, viewportEnd)
+                val toTop = pointerY - listState.layoutInfo.viewportStartOffset
+                val toBottom = viewportEnd - pointerY
+                val ratio = when {
+                    toTop < edgeMarginPx -> -((edgeMarginPx - toTop) / edgeMarginPx).coerceIn(0f, 1f)
+                    toBottom < edgeMarginPx -> ((edgeMarginPx - toBottom) / edgeMarginPx).coerceIn(0f, 1f)
+                    else -> 0f
+                }
+                if (ratio != 0f) {
+                    val scrolled = listState.scrollBy(ratio * maxScrollPxPerTick)
+                    if (scrolled != 0f) advanceDrag(scrolled)
+                }
+            }
+            delay(16)
+        }
     }
 
     Box(
@@ -296,6 +344,7 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
                             selecting = selecting,
                             selected = isSelected,
                             dragging = item.index == draggingIndex,
+                            dragOffsetY = if (item.index == draggingIndex) dragAccumY else 0f,
                             dragModifier = dragModifier,
                             onClick = {
                                 if (selecting) {
@@ -343,12 +392,29 @@ private fun QueueRow(
     selecting: Boolean,
     selected: Boolean,
     dragging: Boolean,
+    dragOffsetY: Float,
     dragModifier: Modifier,
     onClick: () -> Unit,
 ) {
     val accent = LocalAccent.current
+    // 「卡片抬起来」：长按后放大 4% + 阴影升到 16dp，松手落回原位。
+    val dragScale by animateFloatAsState(if (dragging) 1.04f else 1f, label = "dragScale")
+    val dragElevation by animateDpAsState(if (dragging) 16.dp else 0.dp, label = "dragElevation")
     Row(
-        dragModifier.fillMaxWidth()
+        dragModifier
+            .zIndex(if (dragging) 1f else 0f)
+            .graphicsLayer {
+                translationY = dragOffsetY
+                scaleX = dragScale
+                scaleY = dragScale
+            }
+            .fillMaxWidth()
+            .shadow(
+                elevation = dragElevation,
+                shape = RoundedCornerShape(12.dp),
+                ambientColor = Color.Black,
+                spotColor = Color.Black,
+            )
             .background(
                 when {
                     dragging -> accent.copy(alpha = 0.28f)
@@ -357,6 +423,11 @@ private fun QueueRow(
                     else -> Color.White.copy(alpha = 0.05f)
                 },
                 RoundedCornerShape(12.dp),
+            )
+            .then(
+                if (dragging) {
+                    Modifier.border(1.5.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                } else Modifier
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
