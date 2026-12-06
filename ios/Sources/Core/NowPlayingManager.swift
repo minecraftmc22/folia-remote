@@ -18,6 +18,7 @@ final class NowPlayingManager {
 
     private weak var session: RemoteSession?
     private var installed = false
+    private var interruptionInstalled = false
     /** 只在封面变了才重新拉图：position 帧每秒都来，不能每帧发请求。 */
     private var artworkKey: String = ""
     private var artwork: MPMediaItemArtwork?
@@ -33,6 +34,7 @@ final class NowPlayingManager {
     func activate(session: RemoteSession) {
         self.session = session
         installCommandHandlers()
+        installInterruptionHandler()
         let audio = AVAudioSession.sharedInstance()
         try? audio.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? audio.setActive(true)
@@ -58,7 +60,7 @@ final class NowPlayingManager {
               coverProxy: URL?, coverKey: String?) {
         guard session != nil else { return }
         // 静音占位可能被系统中途掐掉（打断、会话失效）：趁每秒的 sync 顺手续上。
-        if let silencer, !silencer.isPlaying { startSilence() }
+        if silencer?.isPlaying != true { startSilence() }
         if state == "stopped", song == nil {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
@@ -107,17 +109,37 @@ final class NowPlayingManager {
     /** 起 / 续静音循环：后台被系统掐掉会话后，回前台/重连时重新占位。 */
     private func startSilence() {
         if let silencer {
-            if !silencer.isPlaying { silencer.play() }
+            resume(silencer)
             return
         }
         guard let player = try? AVAudioPlayer(data: Self.silentWav(seconds: 2, sampleRate: 8000)) else { return }
         player.numberOfLoops = -1
         player.prepareToPlay()
-        player.play()
         silencer = player
+        resume(player)
     }
 
-    /** 生成 N 秒 16-bit 单声道 PCM 的全零 WAV（44 字节头 + 静音数据）。 */
+    /**
+     * 续播：先重新激活音频会话再 play。
+     * 打断（来电、别的 App 抢音频）结束后会话是 inactive 的，直接 play() 会返回 false
+     * 而我们没检查的话 Now Playing 就永远占不住了——这里把激活和重试补上。
+     */
+    private func resume(_ player: AVAudioPlayer) {
+        if player.isPlaying { return }
+        let audio = AVAudioSession.sharedInstance()
+        try? audio.setActive(true)
+        if !player.play() {
+            // 会话还没就绪：再激活一次并重试。
+            try? audio.setActive(true, options: [])
+            _ = player.play()
+        }
+    }
+
+    /**
+     * 生成 N 秒 16-bit 单声道 WAV（44 字节头）。振幅用 ±2 而不是全零：
+     * 纯数字静音在部分 iOS 版本会被系统当「没有实际音频输出」，Now Playing 不认；
+     * ±2（约 -72 dBFS）听不见，但混音器确实在出声，系统就算它在播放。
+     */
     private static func silentWav(seconds: Int, sampleRate: Int) -> Data {
         let dataBytes = seconds * sampleRate * 2
         var header = Data(capacity: 44)
@@ -136,7 +158,43 @@ final class NowPlayingManager {
         le16(16)                                    // bitsPerSample
         header.append(contentsOf: "data".utf8)
         le32(UInt32(dataBytes))
-        return header + Data(count: dataBytes)      // data 段全零即静音
+        // ±2 交替（4kHz 方波、-72 dBFS）：非零才被算作真实输出，音量上完全不可闻。
+        var samples = Data(count: dataBytes)
+        samples.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
+            let p = raw.bindMemory(to: Int16.self)
+            for i in 0 ..< p.count { p[i] = i % 2 == 0 ? 2 : -2 }
+        }
+        return header + samples
+    }
+
+    // MARK: 音频会话打断
+
+    /** 被来电 / 其他 App 的音频打断后，打断结束时把静音占位续上（否则 Now Playing 从此消失）。 */
+    private func installInterruptionHandler() {
+        guard !interruptionInstalled else { return }
+        interruptionInstalled = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleInterruption),
+            name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(),
+        )
+    }
+
+    @objc private nonisolated func handleInterruption(_ notification: Notification) {
+        let typeRaw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ?? 0
+        let type = AVAudioSession.InterruptionType(rawValue: typeRaw) ?? .began
+        if type == .ended {
+            let option = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let shouldResume = AVAudioSession.InterruptionOptions(rawValue: option).contains(.shouldResume)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.session != nil else { return }
+                try? AVAudioSession.sharedInstance().setActive(true)
+                if shouldResume, let silencer = self.silencer {
+                    self.resume(silencer)
+                } else {
+                    self.startSilence()
+                }
+            }
+        }
     }
 
     // MARK: 控制命令转发
