@@ -48,16 +48,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.minecraftmc22.foliaremote.data.protocol.OmniMessage
 import com.minecraftmc22.foliaremote.data.protocol.QueueItemDto
 import com.minecraftmc22.foliaremote.ui.theme.LocalAccent
 import com.minecraftmc22.foliaremote.vm.RemoteViewModel
+import kotlinx.coroutines.delay
 
 /**
  * 播放列表：电脑端队列的镜像。点一行让电脑播那一首；长按进入多选，可批量删除；
@@ -71,6 +75,7 @@ import com.minecraftmc22.foliaremote.vm.RemoteViewModel
 @Composable
 fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
     val queue by vm.queue.collectAsStateWithLifecycle()
+    val queueCovers by vm.queueCovers.collectAsStateWithLifecycle()
     val ui by vm.ui.collectAsStateWithLifecycle()
 
     // 进页面就要一份最新的；之后队列变化电脑端会自己推。
@@ -209,6 +214,7 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
                         val isSelected = item.index in selected
                         QueueRow(
                             item = item,
+                            coverUrl = vm.coverProxyUrl(queueCovers[item.index.toString()]),
                             current = item.index == queue?.currentIndex,
                             playing = ui.playing,
                             selecting = selecting,
@@ -259,6 +265,7 @@ private fun Hint(text: String) {
 @Composable
 private fun QueueRow(
     item: QueueItemDto,
+    coverUrl: String?,
     current: Boolean,
     playing: Boolean,
     selecting: Boolean,
@@ -302,14 +309,29 @@ private fun QueueRow(
             }
             Spacer(Modifier.width(10.dp))
         } else {
-            // 序号用等宽感：一首歌 4 位以内，宽度固定住，标题左边缘就不会忽左忽右。
-            Text(
-                "${item.index + 1}",
-                color = if (current) accent else Color.White.copy(alpha = 0.4f),
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
-                modifier = Modifier.width(28.dp),
-            )
+            Box(
+                Modifier.size(44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.06f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (coverUrl != null) {
+                    AsyncImage(
+                        model = coverUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(
+                        "${item.index + 1}",
+                        color = if (current) accent else Color.White.copy(alpha = 0.4f),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(
@@ -345,7 +367,7 @@ private fun QueueRow(
 /**
  * 在线搜索（宿主 Omni 源）：输入关键词 → 电脑端代搜 → 结果里点「播放 / 加入」。
  * 歌曲句柄留在电脑端，这里只回传 searchId + 序号，手机不接触任何凭据。
- * 电脑端模组 < 1.7.0 或宿主没有 Omni 时会收到 omni-unavailable，这里给出明确提示。
+ * 电脑端模组 < 1.7.1 或宿主没有 Omni 时会收到 omni-unavailable，这里给出明确提示。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -356,6 +378,25 @@ private fun OnlineSearchSheet(vm: RemoteViewModel, onDismiss: () -> Unit) {
     // 记下这次会话里最近一次「是我发起的」应答，避免别人手机搜的结果串台。
     var mySearch by remember { mutableStateOf(0L) }
     var myQuery by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var searchTimedOut by remember { mutableStateOf(false) }
+
+    LaunchedEffect(mySearch) {
+        if (mySearch == 0L) return@LaunchedEffect
+        val token = mySearch
+        searching = true
+        searchTimedOut = false
+        delay(10_000)
+        if (mySearch == token) {
+            searching = false
+            searchTimedOut = true
+        }
+    }
+
+    val isMine = omni != null && omni!!.query == myQuery && omni!!.at + 60_000L >= mySearch
+    LaunchedEffect(omni?.query, omni?.at, myQuery, mySearch) {
+        if (omni?.query == myQuery && (omni?.at ?: 0L) + 60_000L >= mySearch) searching = false
+    }
 
     fun doSearch(text: String = query) {
         val trimmed = text.trim()
@@ -408,46 +449,78 @@ private fun OnlineSearchSheet(vm: RemoteViewModel, onDismiss: () -> Unit) {
             }
             Spacer(Modifier.height(10.dp))
 
-            val isMine = omni != null && omni!!.query == myQuery
             when {
-                omni == null || !isMine -> Hint("输入关键词开始搜索", compact = true)
-                omni!!.error.isNotEmpty() -> Hint(
+                isMine && omni!!.error.isNotEmpty() -> Hint(
                     if (omni!!.error == "omni-unavailable") {
-                        "电脑端不支持在线搜索（模组需要 1.7.0+，Folia 需要 1.7+）"
+                        "电脑端不支持在线搜索（模组需要 1.7.1+，Folia 需要 1.7+）"
                     } else {
                         "搜索失败：${omni!!.error}"
                     },
                     compact = true,
                 )
-                omni!!.results.isEmpty() -> Hint("没有找到相关歌曲", compact = true)
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxWidth().height(360.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(omni!!.results, key = { "${omni!!.searchId}-${it.index}" }) { song ->
-                        val searchId = omni!!.searchId
-                        OmniRow(
-                            title = song.title,
-                            artist = song.artist,
-                            album = song.album,
-                            onPlay = { vm.playSearchResult(searchId, song.index, enqueue = false) },
-                            onEnqueue = { vm.playSearchResult(searchId, song.index, enqueue = true) },
-                        )
+                isMine -> {
+                    if (omni!!.results.isEmpty()) {
+                        Hint("没有找到相关歌曲", compact = true)
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().height(360.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(omni!!.results, key = { "${omni!!.searchId}-${it.index}" }) { song ->
+                                val searchId = omni!!.searchId
+                                OmniRow(
+                                    coverUrl = vm.coverProxyUrl(song.cover),
+                                    title = song.title,
+                                    artist = song.artist,
+                                    album = song.album,
+                                    onPlay = { vm.playSearchResult(searchId, song.index, enqueue = false) },
+                                    onEnqueue = { vm.playSearchResult(searchId, song.index, enqueue = true) },
+                                )
+                            }
+                        }
                     }
                 }
+                searching -> Hint("正在搜索…", compact = true)
+                searchTimedOut -> Hint("电脑端没有回应，请重新搜索", compact = true)
+                else -> Hint("输入关键词开始搜索", compact = true)
             }
         }
     }
 }
 
 @Composable
-private fun OmniRow(title: String, artist: String, album: String, onPlay: () -> Unit, onEnqueue: () -> Unit) {
+private fun OmniRow(
+    coverUrl: String?,
+    title: String,
+    artist: String,
+    album: String,
+    onPlay: () -> Unit,
+    onEnqueue: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth()
             .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(
+            Modifier.size(44.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.White.copy(alpha = 0.06f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (coverUrl != null) {
+                AsyncImage(
+                    model = coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(Icons.Filled.Search, null, tint = Color.White.copy(alpha = 0.35f), modifier = Modifier.size(20.dp))
+            }
+        }
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 title.ifBlank { "未知曲目" },

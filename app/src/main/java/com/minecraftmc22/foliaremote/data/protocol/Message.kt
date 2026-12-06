@@ -164,6 +164,15 @@ data class QueueMessage(
     val at: Long = 0L,
 )
 
+/** 队列左侧的封面表（`kind` 固定是 "queueCovers"），键是队列里的位置。 */
+@Serializable
+data class QueueCoversMessage(
+    val kind: String = "queueCovers",
+    val version: String = "",
+    val covers: Map<String, String> = emptyMap(),
+    val at: Long = 0L,
+)
+
 /** 电脑端的一个在线音源（宿主 Omni，模组 1.7.0 起）。 */
 @Serializable
 data class OmniProviderDto(
@@ -179,6 +188,8 @@ data class OmniSongDto(
     @SerialName("t") val title: String = "",
     @SerialName("a") val artist: String = "",
     @SerialName("r") val album: String = "",
+    /** 封面地址；电脑端从宿主 Omni 描述里取，手机只用它拼代理地址。 */
+    @SerialName("c") val cover: String = "",
 )
 
 /**
@@ -356,6 +367,7 @@ sealed interface ServerEvent {
     data class Playback(val message: StateMessage) : ServerEvent
     data class Config(val config: ConfigMessage) : ServerEvent
     data class Queue(val queue: QueueMessage) : ServerEvent
+    data class QueueCovers(val covers: QueueCoversMessage) : ServerEvent
     data class Window(val window: WindowMessage) : ServerEvent
     data class Theme(val theme: ThemeMessage) : ServerEvent
     data class Omni(val omni: OmniMessage) : ServerEvent
@@ -387,6 +399,7 @@ fun parseServerEvent(text: String): ServerEvent = try {
         "config" -> ServerEvent.Config(RemoteJson.decodeFromString<ConfigMessage>(text))
         // 队列必须单独分流：拿它当全量 state 解析会把正在播放的歌清掉。
         "queue" -> ServerEvent.Queue(RemoteJson.decodeFromString<QueueMessage>(text))
+        "queueCovers" -> ServerEvent.QueueCovers(RemoteJson.decodeFromString<QueueCoversMessage>(text))
         // 电脑端窗口的两个开关：只带两个布尔值，也不能当 state 解析（会把歌曲清空）。
         "window" -> ServerEvent.Window(RemoteJson.decodeFromString<WindowMessage>(text))
         // 主题跟随（模组 1.6.6+）：只带三个颜色串，同样不能当 state 解析。

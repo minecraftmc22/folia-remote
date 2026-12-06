@@ -24,6 +24,7 @@ import com.minecraftmc22.foliaremote.data.protocol.PhoneLinesDto
 import com.minecraftmc22.foliaremote.data.protocol.ThemeMessage
 import com.minecraftmc22.foliaremote.data.protocol.DEFAULT_ACCENT
 import com.minecraftmc22.foliaremote.data.protocol.parseHexColor
+import com.minecraftmc22.foliaremote.data.protocol.QueueCoversMessage
 import com.minecraftmc22.foliaremote.data.protocol.QueueItemDto
 import com.minecraftmc22.foliaremote.data.protocol.QueueMessage
 import com.minecraftmc22.foliaremote.data.protocol.ServerEvent
@@ -127,6 +128,10 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     /** 电脑端的播放队列（手机「播放列表」页）。null 表示还没拿到。 */
     private val _queue = MutableStateFlow<QueueMessage?>(null)
     val queue: StateFlow<QueueMessage?> = _queue.asStateFlow()
+
+    /** 队列左侧封面缩略图：键是队列位置，值是电脑端给的原始封面地址。 */
+    private val _queueCovers = MutableStateFlow<Map<String, String>>(emptyMap())
+    val queueCovers: StateFlow<Map<String, String>> = _queueCovers.asStateFlow()
 
     /** 在线搜索的最近一次结果（「在线搜索」对话框）。 */
     private val _omni = MutableStateFlow<OmniMessage?>(null)
@@ -286,6 +291,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         _ui.value = PlayerUiState(connection = ConnectionState.Connecting)
         _config.value = null
         _queue.value = null
+        _queueCovers.value = emptyMap()
         currentCoverUrl = null
         loadedCoverKey = null
         coverJob?.cancel()
@@ -299,6 +305,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         _ui.value = PlayerUiState()
         _config.value = null
         _queue.value = null
+        _queueCovers.value = emptyMap()
         RemoteMediaSessionService.stop(getApplication())
     }
 
@@ -317,7 +324,15 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.value = _ui.value.copy(phoneArtwork = event.config.options.phoneArtwork)
                 updateMediaSession()
             }
-            is ServerEvent.Queue -> _queue.value = event.queue
+            is ServerEvent.Queue -> {
+                if (event.queue.version != _queue.value?.version) _queueCovers.value = emptyMap()
+                _queue.value = event.queue
+            }
+            is ServerEvent.QueueCovers -> {
+                if (event.covers.version == _queue.value?.version) {
+                    _queueCovers.value = _queueCovers.value + event.covers.covers
+                }
+            }
             // 电脑端主窗口的穿透 / 置顶：以电脑端回的真值为准（它可能拒绝，Wayland 下置顶也会被忽略）。
             is ServerEvent.Window -> _ui.value = _ui.value.copy(
                 windowControl = event.window.available,
@@ -577,6 +592,9 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     fun requestQueue() {
         repository.sendCommand(CommandMessage(type = "queue"))
     }
+
+    /** 把电脑端给的封面地址拼成带 token 的代理 URL（列表缩略图用）。 */
+    fun coverProxyUrl(url: String?): String? = repository.coverUrl(url?.ifBlank { null })
 
     /**
      * 点队列里的某一行 → 让电脑端播它。

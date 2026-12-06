@@ -92,6 +92,7 @@ import com.minecraftmc22.foliaremote.ui.theme.glassCapsule
 import com.minecraftmc22.foliaremote.ui.theme.glassSurface
 import com.minecraftmc22.foliaremote.vm.PlayerUiState
 import com.minecraftmc22.foliaremote.vm.RemoteViewModel
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 /** 秒 -> mm:ss。 */
@@ -718,14 +719,19 @@ private fun BottomLinks(
 }
 
 /**
- * 电脑端歌词样式选择（宿主的可视化/歌词动画模式，模组 1.7.0+）。
+ * 电脑端歌词样式选择（宿主的可视化/歌词动画模式，模组 1.7.1+）。
  * 打开时向电脑端要一次列表；电脑端在别处切了样式也会推过来，这里的高亮跟着真值走。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LyricStylesSheet(vm: RemoteViewModel, onDismiss: () -> Unit) {
     val styles by vm.lyricStyles.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.requestLyricStyles() }
+    var waited by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        vm.requestLyricStyles()
+        delay(5_000)
+        waited = true
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF10192B)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Text("电脑端歌词样式", color = Color.White, style = MaterialTheme.typography.titleLarge)
@@ -733,7 +739,7 @@ private fun LyricStylesSheet(vm: RemoteViewModel, onDismiss: () -> Unit) {
             val data = styles
             when {
                 data == null -> Text(
-                    "正在读取…",
+                    if (waited) "电脑端没有回应，请重新打开样式" else "正在读取…",
                     color = Color.White.copy(alpha = 0.55f),
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(vertical = 24.dp),
