@@ -11,6 +11,7 @@ struct HomeView: View {
     @State private var showQueue = false
     @State private var showSettings = false
     @State private var showLyricStyles = false
+    @ObservedObject private var updater = UpdateManager.shared
 
     private var playing: Bool { session.playbackState == "playing" }
 
@@ -24,6 +25,7 @@ struct HomeView: View {
                 } else {
                     VStack(spacing: 18) {
                         statusLine
+                        updateBanner
                         cover
                         trackInfo
                         progressBlock
@@ -39,10 +41,17 @@ struct HomeView: View {
             .animation(.easeInOut(duration: 0.2), value: landscape)
         }
         // 屏幕常亮：只挂在播放页（设置里关掉立即收效，离开播放页自动恢复息屏）。
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = store.settings.keepScreenOn }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = store.settings.keepScreenOn
+            // 每次启动静默查一次更新（每次冷启动只查一次），有新版时主页顶部出横幅。
+            updater.check(manual: false)
+        }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: store.settings.keepScreenOn) { value in
             UIApplication.shared.isIdleTimerDisabled = value
+        }
+        .sheet(item: updateSheetInfo) { info in
+            UpdateSheet(info: info, accent: session.accentColor)
         }
         .sheet(isPresented: $showLyrics) {
             LyricsView(session: session, showTranslation: store.settings.showTranslation)
@@ -110,6 +119,45 @@ struct HomeView: View {
             .background(Color.white.opacity(0.08), in: Capsule())
         }
         .buttonStyle(.plain)
+    }
+
+    /** 发现新版本时主页顶部的小横幅，点开更新弹窗（TrollStore 安装）。 */
+    @ViewBuilder
+    private var updateBanner: some View {
+        if case .available(let info) = updater.state {
+            Button {
+                updater.showSheet = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(session.accentColor)
+                    Text("发现新版本 \(info.version)，点按更新")
+                        .font(.footnote.weight(.medium))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption2)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(session.accentColor.opacity(0.4), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// sheet(item:) 用：updater.showSheet 为 true 且有新版本信息时才弹（点横幅打开）。
+    private var updateSheetInfo: Binding<IOSUpdateInfo?> {
+        Binding(
+            get: {
+                guard updater.showSheet else { return nil }
+                if case .available(let info) = updater.state { return info }
+                return nil
+            },
+            set: { newValue in if newValue == nil { updater.showSheet = false } }
+        )
     }
 
     private var statusLine: some View {

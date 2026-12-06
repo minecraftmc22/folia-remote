@@ -82,7 +82,14 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 
 ## 版本
 
-> Android 用 `v*` tag，iOS 用 `ios-v*` tag，两条线各自独立发版；应用内更新只查 Android。
+> Android 用 `v*` tag，iOS 用 `ios-v*` tag，两条线各自独立发版；两端应用内更新各查各的。
+
+- **1.10.0**（iOS 应用内更新 + Android 横竖屏修复）：iOS 新增**检查更新并安装**——
+  设置页「检查更新」查 GitHub 最新 iOS 版，发现新版后**TrollStore 一键安装**
+  （`apple-magnifier://install?url=` 自动下载覆盖、保留数据），没装 TrollStore 可
+  Safari 下载 IPA（Sideloadly / AltStore 用）；主页启动时静默检查，有新版顶部出横幅。
+  另修 **Android 竖屏/横屏切换按钮没反应**（1.6.5 引入：两个按钮的参数接反了，
+  按下只会锁成当前方向，看起来毫无变化）。
 
 - **1.9.1**（Android 后台修复 + iOS 构建修复）：修 **Android 退后台后通知/锁屏不再更新播放状态**——
   前台服务加**部分唤醒锁**（后台不被冻结网络），并把后台自愈从「回前台才修」改成**常驻看门狗**

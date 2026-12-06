@@ -76,5 +76,5 @@ jobs:
           else
             gh release create "$TAG" "$IPA" --repo "$GITHUB_REPOSITORY" \
               --title "Folia 遥控 iOS ${VERSION}" \
-              --notes "iOS 客户端 ${VERSION}：未签名 IPA，用于 Sideloadly / AltStore / Xcode 侧载安装；协议与电脑端模组 v1.6.4+ 对齐。"
+              --notes "iOS 客户端 ${VERSION}：未签名 IPA；已装本 App 的用户可直接在 设置 → 检查更新 里用 TrollStore 一键安装新版本（自动覆盖、保留数据），Sideloadly / AltStore / Xcode 用户照旧侧载本 IPA。协议与电脑端模组 v1.6.4+ 对齐。"
           fi

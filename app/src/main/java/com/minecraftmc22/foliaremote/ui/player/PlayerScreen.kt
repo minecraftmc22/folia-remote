@@ -180,7 +180,8 @@ fun PlayerScreen(
                 onOpenQueue = onOpenQueue,
                 onOpenSettings = onOpenSettings,
                 onOpenLyricStyles = { showLyricStyles = true },
-                onToggleOrientation = { toggleOrientation(true) },
+                // 横屏页的按钮显示「竖屏」：要切去竖屏。
+                onToggleOrientation = { toggleOrientation(false) },
             )
         } else {
             PortraitContent(
@@ -192,7 +193,8 @@ fun PlayerScreen(
                 onOpenQueue = onOpenQueue,
                 onOpenSettings = onOpenSettings,
                 onOpenLyricStyles = { showLyricStyles = true },
-                onToggleOrientation = { toggleOrientation(false) },
+                // 竖屏页的按钮显示「横屏」：要切去横屏。
+                onToggleOrientation = { toggleOrientation(true) },
             )
         }
 

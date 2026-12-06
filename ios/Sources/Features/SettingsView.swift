@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var showRemoveAlert = false
     @State private var showAddPair = false
     @State private var showEditor = false
+    @ObservedObject private var updater = UpdateManager.shared
 
     var body: some View {
         NavigationView {
@@ -94,9 +95,35 @@ struct SettingsView: View {
                     Text("配合电脑端模组 Just-Enough-Setting（v1.6.4+）使用")
                         .font(.footnote).foregroundStyle(.white.opacity(0.55))
                 }
+                Card {
+                    Button {
+                        updater.check(manual: true)
+                    } label: {
+                        Row(
+                            title: updateRowTitle,
+                            detail: updateRowDetail,
+                            trailing: {
+                                AnyView(
+                                    Group {
+                                        if updater.state == .checking {
+                                            ProgressView().tint(.white)
+                                        } else {
+                                            Text("›").foregroundStyle(.white.opacity(0.5)).font(.title3)
+                                        }
+                                    }
+                                )
+                            }
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(updater.state == .checking)
+                }
             }
             .sheet(isPresented: $showEditor) {
                 SmtcEditorView(session: session)
+            }
+            .sheet(item: $updateSheetInfo) { info in
+                UpdateSheet(info: info, accent: session.accentColor)
             }
             .sheet(isPresented: $showAddPair) {
                 PairView(store: store, session: session)
@@ -116,6 +143,34 @@ struct SettingsView: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    /** 更新检查按钮的标题 / 副文案（随检查状态变）。 */
+    private var updateRowTitle: String {
+        if case .available(let info) = updater.state { return "发现新版本 \(info.version)" }
+        return "检查更新"
+    }
+
+    private var updateRowDetail: String {
+        switch updater.state {
+        case .idle: return "查询 GitHub 最新 iOS 版本，TrollStore 一键安装"
+        case .checking: return "正在查询 GitHub 最新版本…"
+        case .upToDate: return "已是最新版本（\(AppInfo.version)）"
+        case .failed(let msg): return "检查失败：\(msg)（点按重试）"
+        case .available(let info): return "当前 \(AppInfo.version)，点按查看更新内容并安装"
+        }
+    }
+
+    /// sheet(item:) 用：点「检查更新」发现新版本后立即弹窗（manual 检查直接弹）。
+    private var updateSheetInfo: Binding<IOSUpdateInfo?> {
+        Binding(
+            get: {
+                guard updater.showSheet else { return nil }
+                if case .available(let info) = updater.state { return info }
+                return nil
+            },
+            set: { newValue in if newValue == nil { updater.showSheet = false } }
+        )
     }
 
     private func serverRow(_ entry: ServerEntry) -> some View {
