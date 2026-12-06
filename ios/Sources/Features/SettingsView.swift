@@ -122,7 +122,7 @@ struct SettingsView: View {
             .sheet(isPresented: $showEditor) {
                 SmtcEditorView(session: session)
             }
-            .sheet(item: $updateSheetInfo) { info in
+            .sheet(item: updateSheetInfo) { info in
                 UpdateSheet(info: info, accent: session.accentColor)
             }
             .sheet(isPresented: $showAddPair) {
