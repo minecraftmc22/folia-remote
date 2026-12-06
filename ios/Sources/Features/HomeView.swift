@@ -96,6 +96,7 @@ struct HomeView: View {
                 ),
                 in: 0...max(session.duration, 0.001)
             )
+            .tint(session.accentColor)
             HStack {
                 Text(fmt(session.position)).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.5))
                 Spacer()

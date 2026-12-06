@@ -69,7 +69,7 @@ struct LyricsView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(line.text.isEmpty ? "♪" : line.text)
                     .font(.body.weight(current ? .semibold : .regular))
-                    .foregroundStyle(current ? Color.white : Color.white.opacity(0.55))
+                    .foregroundStyle(current ? session.accentColor : Color.white.opacity(0.55))
                     .fixedSize(horizontal: false, vertical: true)
                 if showTranslation, let translation = line.translation, !translation.isEmpty {
                     Text(translation)

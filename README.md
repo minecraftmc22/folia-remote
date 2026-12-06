@@ -83,6 +83,8 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 
 > Android 用 `v*` tag，iOS 用 `ios-v*` tag，两条线各自独立发版；应用内更新只查 Android。
 
+- **1.6.2**（Android + iOS）：修**进度条和歌词颜色不跟随主题色**——进度条滑块 / 已播放轨道、歌词当前行与逐词高亮统一读电脑端推来的强调色（`LocalAccent` / `accentColor`），不再用写死的蓝色 / 白色，切主题立即跟着变。纯界面修复，模组版本要求不变。
+
 - **1.6.1**（Android）：修**在线搜索点搜索没反应**（电脑端补 `remote.omni` 转发入口）、
   修**歌词样式一直「正在读取」**（补 `remote.lyricStyles` 入口，5 秒无应答给提示）、
   修**切歌后封面缺失**（封面代理核对当前 `coverUrl`）；播放列表与在线搜索结果左侧新增**封面缩略图**

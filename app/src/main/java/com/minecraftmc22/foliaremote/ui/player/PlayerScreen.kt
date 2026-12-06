@@ -56,6 +56,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -514,6 +515,12 @@ private fun ProgressBlock(vm: RemoteViewModel, state: PlayerUiState, compact: Bo
     }
     val timeStyle = MaterialTheme.typography.bodySmall
     val dim = Color.White.copy(alpha = 0.75f)
+    val accent = LocalAccent.current
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = accent,
+        activeTrackColor = accent,
+        inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+    )
 
     if (compact) {
         // 时间固定宽度：不然 0:09 -> 0:10 时滑杆会跟着左右跳一下。
@@ -532,6 +539,7 @@ private fun ProgressBlock(vm: RemoteViewModel, state: PlayerUiState, compact: Bo
                 value = shown,
                 onValueChange = onSeek,
                 onValueChangeFinished = onDone,
+                colors = sliderColors,
                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp).heightIn(min = 24.dp),
             )
             Text(
@@ -548,6 +556,7 @@ private fun ProgressBlock(vm: RemoteViewModel, state: PlayerUiState, compact: Bo
                 value = shown,
                 onValueChange = onSeek,
                 onValueChangeFinished = onDone,
+                colors = sliderColors,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

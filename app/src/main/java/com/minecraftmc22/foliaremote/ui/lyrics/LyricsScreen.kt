@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.Backdrop
 import com.minecraftmc22.foliaremote.data.protocol.LineDto
+import com.minecraftmc22.foliaremote.ui.theme.LocalAccent
 import com.minecraftmc22.foliaremote.ui.theme.glassSurface
 import com.minecraftmc22.foliaremote.vm.PlayerUiState
 
@@ -183,21 +184,22 @@ private fun LyricLine(
     onClick: () -> Unit,
     modifier: Modifier,
 ) {
-    val text = buildLyricText(line, active, position)
+    val accent = LocalAccent.current
+    val text = buildLyricText(line, active, position, accent)
     val translation = line.translation.trim()
     Column(modifier.clickable { onClick() }) {
         Text(
             text = text,
             fontSize = if (active) 19.sp else 15.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-            color = Color.White,
+            color = if (active) accent else Color.White,
         )
         // 译文比原文小一号、淡一点：同一行里是补充信息，不该和原文抢注意力。
         if (showTranslation && translation.isNotEmpty()) {
             Text(
                 text = translation,
                 fontSize = if (active) 14.sp else 12.sp,
-                color = Color.White.copy(alpha = if (active) 0.72f else 0.5f),
+                color = if (active) accent.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.5f),
                 lineHeight = if (active) 19.sp else 16.sp,
                 modifier = Modifier.padding(top = 2.dp),
             )
@@ -206,7 +208,12 @@ private fun LyricLine(
 }
 
 /** 逐词高亮：当前时间落在词的 [startTime, endTime] 内则该词高亮。 */
-internal fun buildLyricText(line: LineDto, active: Boolean, position: Double): AnnotatedString = buildAnnotatedString {
+internal fun buildLyricText(
+    line: LineDto,
+    active: Boolean,
+    position: Double,
+    accent: Color,
+): AnnotatedString = buildAnnotatedString {
     val joined = line.words.joinToString("") { it.text }
     // 整行原文优先：西文歌词的词不带空格，只有 fullText 里有；词与整行对不上时也退回整行。
     val full = line.fullText.ifBlank { joined }
@@ -221,7 +228,7 @@ internal fun buildLyricText(line: LineDto, active: Boolean, position: Double): A
         withStyle(
             SpanStyle(
                 color = when {
-                    current -> Color(0xFF8FB4FF)
+                    current -> accent
                     done -> Color.White.copy(alpha = 0.55f)
                     else -> Color.White.copy(alpha = 0.85f)
                 },
