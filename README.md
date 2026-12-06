@@ -58,8 +58,9 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 - 控制：`{type: toggle|play|pause|next|previous|seek|setVolume}` 经 WS（或 `POST /api/command`）
 - 电脑端窗口：`{type:"window", clickThrough?, alwaysOnTop?}` 改电脑上 Folia 主窗口的穿透 / 置顶；电脑端回一条 `kind=window {available, clickThrough, alwaysOnTop}`（`available:false` 表示这版模组碰不到窗口，手机就不显示那两个按钮）。**模组 v1.6.5 起恒为 `available:false`**——Folia 没有公开的窗口接口，模组不再调用它的私有桥；协议保留，等宿主提供公开接口后可以直接接上
 - 播放列表：`{type:"queue"}` 要队列 → 电脑端回一条 `kind=queue`（`items[{i,t,a,r}]` + `length/currentIndex/queueKind`，最多 500 条）；`{type:"playItem", index, ref}` 点歌
-- 队列操作（模组 1.7.1+）：`{type:"shuffle"}` 随机打乱；`{type:"removeQueue", indexes, version}` 批量删除
-  （电脑端读队列 → 过滤 → `replaceQueue` 原子替换，版本不符整体拒绝）
+- 队列操作（模组 1.7.1+）：`{type:"shuffle"}` 随机打乱；`{type:"removeQueue", indexes, version}` 批量删除；
+  `{type:"moveQueue", from, to, version}`（模组 1.7.2+）拖动重排
+  （电脑端读队列 → 过滤 / 重排 → `replaceQueue` 原子替换，版本不符整体拒绝）
 - 队列封面（模组 1.7.1+）：`kind=queueCovers {version, covers:{"0": "https://..."}}` 按队列位置给缩略图，
   分片发送、换版本重收；手机只拿地址，走电脑端代理加载
 - 喜欢（模组 1.7.1+）：`state` 带 `liked`；`{type:"like"}` 切换（电脑端 `toggleLike`，与宿主播放页一致）
@@ -82,6 +83,8 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 ## 版本
 
 > Android 用 `v*` tag，iOS 用 `ios-v*` tag，两条线各自独立发版；应用内更新只查 Android。
+
+- **1.6.3**（Android + iOS）：播放列表**长按拖动改顺序**（松手发给电脑端 `moveQueue`，读队列→重排→原子替换、核对版本不改错行；搜索 / 多选时自动停用拖动，多选改到顶部按钮）；修**部分歌词只显示第一行**——电脑端歌词改按字节分片，逐词密集的歌不再被砍成首行。新功能需要电脑端模组 **v1.7.2+**，旧模组下拖动无效但其余不受影响。
 
 - **1.6.2**（Android + iOS）：修**进度条和歌词颜色不跟随主题色**——进度条滑块 / 已播放轨道、歌词当前行与逐词高亮统一读电脑端推来的强调色（`LocalAccent` / `accentColor`），不再用写死的蓝色 / 白色，切主题立即跟着变。纯界面修复，模组版本要求不变。
 

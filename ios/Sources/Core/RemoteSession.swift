@@ -30,6 +30,7 @@ final class RemoteSession: ObservableObject {
     @Published var queue: [QueueItem] = []
     @Published var queueCurrentIndex: Int = -1
     @Published var queueKind: String = ""
+    @Published var queueVersion: String = ""
     @Published var windowAvailable: Bool = false
     @Published var config: ConfigPayload?
     /** 电脑端强调色（「主题颜色跟随电脑端」）：模组 1.6.6 起随 kind:theme 下发，没推时保持 JES 默认绿。 */
@@ -154,6 +155,7 @@ final class RemoteSession: ObservableObject {
             queue = message.items ?? []
             queueCurrentIndex = message.currentIndex ?? -1
             queueKind = message.queueKind ?? ""
+            queueVersion = message.version ?? ""
         case "config":
             config = ConfigPayload(layout: message.layout, options: message.options)
         case "window":

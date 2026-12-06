@@ -3,7 +3,8 @@ package com.minecraftmc22.foliaremote.ui.queue
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
@@ -43,15 +45,20 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,12 +71,13 @@ import com.minecraftmc22.foliaremote.vm.RemoteViewModel
 import kotlinx.coroutines.delay
 
 /**
- * 播放列表：电脑端队列的镜像。点一行让电脑播那一首；长按进入多选，可批量删除；
- * 工具条有 随机打乱 / 在线搜索添加 / 刷新。
+ * 播放列表：电脑端队列的镜像。点一行让电脑播那一首；长按拖动改变播放顺序；
+ * 顶部「多选」按钮进入批量删除；工具条还有 随机打乱 / 在线搜索添加 / 刷新。
  *
- * 队列本身由电脑端读（folium.playback.getQueue 只在渲染侧），这里不缓存也不自己排序——
- * 电脑上随机播放重排、加歌删歌，推下来的就是真的。删除走 removeQueue 命令，
- * 电脑端核对版本后原子替换，不会删错行。
+ * 队列本身由电脑端读（folium.playback.getQueue 只在渲染侧），这里平时不缓存也不自己排序——
+ * 电脑上随机播放重排、加歌删歌，推下来的就是真的。拖动时本地临时重排给出即时反馈，
+ * 松手把新位置发给电脑端走 moveQueue（读队列 → 重排 → 原子替换，核对版本不会改错），
+ * 电脑端推回真队列后本地顺序再对齐。删除走 removeQueue，同一条受控路径。
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -87,23 +95,71 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
     var showSearchSheet by remember { mutableStateOf(false) }
 
     val rows = queue?.items.orEmpty()
+    // 拖动排序只在「没搜索、没多选」时启用：搜索过滤 / 多选下的 index 映射不是真队列顺序，拖了会错位。
+    val canReorder = query.isBlank() && !selecting
+    // 本地临时顺序（元素是真队列的 index）；电脑端推回新版本时重置。
+    val order = remember { mutableStateListOf<Int>() }
+    var draggingIndex by remember { mutableIntStateOf(-1) }
+    var dragAccumY by remember { mutableFloatStateOf(0f) }
+    val rowHeightPx = with(LocalDensity.current) { 74.dp.toPx() }
+
     val filtered = if (query.isBlank()) rows else rows.filter { item ->
         item.title.contains(query, ignoreCase = true) || item.artist.contains(query, ignoreCase = true)
     }
+    // 显示顺序：拖动中/未搜索时用本地 order（它按 index 查表）；搜索时用过滤结果。
+    val displayRows = if (canReorder && order.isNotEmpty() && order.size == rows.size) {
+        val byIndex = rows.associateBy { it.index }
+        order.mapNotNull { byIndex[it] }
+    } else {
+        filtered
+    }
 
     val listState = rememberLazyListState()
+    LaunchedEffect(queue?.version) {
+        // 队列版本变了（含电脑端回推的拖动结果）：本地顺序对齐到真队列，清掉遗留的选择。
+        val ids = queue?.items?.map { it.index } ?: emptyList()
+        order.clear()
+        order.addAll(ids)
+        draggingIndex = -1
+        dragAccumY = 0f
+        val alive = ids.toSet()
+        selected = selected.intersect(alive)
+        if (selecting && selected.isEmpty()) selecting = false
+    }
     LaunchedEffect(queue?.currentIndex, queue?.items?.size) {
-        if (selecting) return@LaunchedEffect // 多选模式别抢滚动
+        if (selecting || draggingIndex >= 0) return@LaunchedEffect // 多选 / 拖动时别抢滚动
         val index = queue?.currentIndex ?: -1
         if (index >= 0 && index < (queue?.items?.size ?: 0)) {
             runCatching { listState.scrollToItem(index) }
         }
     }
-    // 队列更新后把选择里已经不存在的位置清掉，避免「删不存在的歌」。
-    LaunchedEffect(queue?.version) {
-        val alive = queue?.items?.map { it.index }?.toSet() ?: emptySet()
-        selected = selected.intersect(alive)
-        if (selecting && selected.isEmpty()) selecting = false
+
+    // 拖动跨过一行就与相邻项交换；松手时根据被拖项的新旧位置发 moveQueue。
+    fun onDragStart(index: Int) {
+        draggingIndex = index
+        dragAccumY = 0f
+    }
+    fun onDrag(dy: Float) {
+        if (draggingIndex < 0) return
+        dragAccumY += dy
+        val steps = (dragAccumY / rowHeightPx).toInt()
+        if (steps == 0) return
+        val pos = order.indexOf(draggingIndex)
+        if (pos < 0) return
+        val target = (pos + steps).coerceIn(0, order.lastIndex)
+        if (target != pos) {
+            order.removeAt(pos)
+            order.add(target, draggingIndex)
+        }
+        dragAccumY -= steps * rowHeightPx
+    }
+    fun onDragEnd() {
+        val moved = draggingIndex
+        draggingIndex = -1
+        dragAccumY = 0f
+        if (moved < 0) return
+        val to = order.indexOf(moved)
+        if (to >= 0) vm.moveQueueItem(moved, to)
     }
 
     Box(
@@ -126,6 +182,13 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
                         queueSubtitle(queue?.length ?: 0, queue?.currentIndex ?: -1, queue?.items?.size ?: 0),
                         color = Color.White.copy(alpha = 0.55f),
                         style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                // 多选批量删除（长按已改为拖动排序，多选移到这个按钮）。
+                IconButton(onClick = { selecting = !selecting; selected = emptySet() }) {
+                    Icon(
+                        Icons.Filled.Checklist, "多选删除",
+                        tint = if (selecting) LocalAccent.current else Color.White.copy(alpha = 0.8f),
                     )
                 }
                 // 随机打乱：发给电脑端 shuffleQueue（当前这首保持在第一位），推回来的就是新顺序。
@@ -203,15 +266,28 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
                         else -> "队列是空的"
                     },
                 )
-                filtered.isEmpty() -> Hint("没有匹配「$query」的歌")
+                displayRows.isEmpty() -> Hint("没有匹配「$query」的歌")
                 else -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(filtered, key = { it.index }) { item ->
+                    items(displayRows, key = { it.index }) { item ->
                         val isSelected = item.index in selected
+                        val dragModifier = if (canReorder) {
+                            Modifier.pointerInput(item.index) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { onDragStart(item.index) },
+                                    onDrag = { change, delta ->
+                                        change.consume()
+                                        onDrag(delta.y)
+                                    },
+                                    onDragEnd = { onDragEnd() },
+                                    onDragCancel = { onDragEnd() },
+                                )
+                            }
+                        } else Modifier
                         QueueRow(
                             item = item,
                             coverUrl = vm.coverProxyUrl(queueCovers[item.index.toString()]),
@@ -219,17 +295,13 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
                             playing = ui.playing,
                             selecting = selecting,
                             selected = isSelected,
+                            dragging = item.index == draggingIndex,
+                            dragModifier = dragModifier,
                             onClick = {
                                 if (selecting) {
                                     selected = if (isSelected) selected - item.index else selected + item.index
-                                } else {
+                                } else if (!canReorder || draggingIndex < 0) {
                                     vm.playQueueItem(item)
-                                }
-                            },
-                            onLongClick = {
-                                if (!selecting) {
-                                    selecting = true
-                                    selected = setOf(item.index)
                                 }
                             },
                         )
@@ -270,25 +342,27 @@ private fun QueueRow(
     playing: Boolean,
     selecting: Boolean,
     selected: Boolean,
+    dragging: Boolean,
+    dragModifier: Modifier,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
 ) {
     val accent = LocalAccent.current
     Row(
-        Modifier.fillMaxWidth()
+        dragModifier.fillMaxWidth()
             .background(
                 when {
+                    dragging -> accent.copy(alpha = 0.28f)
                     selected -> accent.copy(alpha = 0.22f)
                     current -> accent.copy(alpha = 0.14f)
                     else -> Color.White.copy(alpha = 0.05f)
                 },
                 RoundedCornerShape(12.dp),
             )
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (selecting) {
+        if (selecting || dragging) {
             // 多选模式的勾选圈：选中的实心 √。
             Box(
                 Modifier.size(20.dp)

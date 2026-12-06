@@ -635,6 +635,22 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /**
+     * 拖动排序：把队列里 from 位置那首移到 to 位置。带上手机看到的队列版本，
+     * 队列刚在别处被改过时电脑端整体拒绝并回推真队列。
+     */
+    fun moveQueueItem(from: Int, to: Int) {
+        if (from < 0 || to < 0 || from == to) return
+        repository.sendCommand(
+            CommandMessage(
+                type = "moveQueue",
+                from = from,
+                to = to,
+                version = _queue.value?.version.orEmpty(),
+            ),
+        )
+    }
+
     /** 在线搜索（宿主 Omni 源，需要电脑端模组 1.7.0+ / Folia 1.7+）。 */
     fun searchOnline(query: String, providerId: String? = null) {
         val text = query.trim()

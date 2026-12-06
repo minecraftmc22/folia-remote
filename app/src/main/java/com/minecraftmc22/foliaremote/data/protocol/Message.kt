@@ -106,7 +106,11 @@ data class CommandMessage(
     val alwaysOnTop: Boolean? = null,
     /** `removeQueue` 用：要删掉的那些队列位置。 */
     val indexes: List<Int>? = null,
-    /** `removeQueue` 用：手机看到的队列版本（电脑端核对，变了就整体拒绝）。 */
+    /** `moveQueue` 用：被拖动的那一首在队列里的位置。 */
+    val from: Int? = null,
+    /** `moveQueue` 用：拖动到的目标位置。 */
+    val to: Int? = null,
+    /** `removeQueue` / `moveQueue` 用：手机看到的队列版本（电脑端核对，变了就整体拒绝）。 */
     val version: String? = null,
     /** `searchOnline` 用：搜索词。 */
     val query: String? = null,

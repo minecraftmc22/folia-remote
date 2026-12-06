@@ -113,6 +113,7 @@ struct IncomingMessage: Codable {
     var length: Int?
     var currentIndex: Int?
     var queueKind: String?
+    var version: String?
 
     // window（1.6.5 起恒 available:false，iOS 直接不渲染这两个按钮）
     var available: Bool?
@@ -159,6 +160,7 @@ enum RemoteCommand {
     case toggle, play, pause, next, previous, queue
     case seek(seconds: Double)
     case playItem(index: Int, ref: String)
+    case moveQueue(from: Int, to: Int, version: String)
 
     var payload: [String: Any] {
         switch self {
@@ -171,6 +173,8 @@ enum RemoteCommand {
         case .seek(let s): return ["type": "seek", "seconds": s]
         case .playItem(let index, let ref):
             return ["type": "playItem", "index": index, "ref": ref]
+        case .moveQueue(let from, let to, let version):
+            return ["type": "moveQueue", "from": from, "to": to, "version": version]
         }
     }
 }
