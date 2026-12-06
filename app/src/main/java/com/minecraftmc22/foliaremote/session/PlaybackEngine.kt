@@ -361,12 +361,13 @@ object PlaybackEngine {
         }
     }
 
-    companion object {
-        private const val TAG = "PlaybackEngine"
-        /** 「连接健康」的判定：超过这么久没收到任何帧就当半死，立即重连。 */
-        private const val STALE_THRESHOLD_MS = 15_000L
+    // ------------------------------------------------------------------ 常量
 
-        /** 看门狗重连的最小间隔：网络真断了也得给重连留够失败的余地。 */
-        private const val HEAL_INTERVAL_MS = 10_000L
-    }
+    /** 「连接健康」的判定：超过这么久没收到任何帧就当半死，立即重连。 */
+    private const val STALE_THRESHOLD_MS = 15_000L
+
+    /** 看门狗重连的最小间隔：网络真断了也得给重连留够失败的余地。 */
+    private const val HEAL_INTERVAL_MS = 10_000L
+
+    private const val TAG = "PlaybackEngine"
 }
