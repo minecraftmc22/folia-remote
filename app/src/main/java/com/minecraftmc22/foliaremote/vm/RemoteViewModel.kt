@@ -2,13 +2,8 @@ package com.minecraftmc22.foliaremote.vm
 
 import android.app.Application
 import android.graphics.Bitmap
-import android.graphics.drawable.BitmapDrawable
-import android.util.Log
-import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import coil.imageLoader
-import coil.request.ImageRequest
 import com.minecraftmc22.foliaremote.data.discovery.DiscoveredComputer
 import com.minecraftmc22.foliaremote.data.discovery.LanDiscovery
 import com.minecraftmc22.foliaremote.data.local.AppSettings
@@ -18,36 +13,35 @@ import com.minecraftmc22.foliaremote.data.protocol.CommandMessage
 import com.minecraftmc22.foliaremote.data.protocol.ConfigMessage
 import com.minecraftmc22.foliaremote.data.protocol.ConfigPatch
 import com.minecraftmc22.foliaremote.data.protocol.LyricStylesMessage
-import com.minecraftmc22.foliaremote.data.protocol.LineDto
 import com.minecraftmc22.foliaremote.data.protocol.OmniMessage
 import com.minecraftmc22.foliaremote.data.protocol.PhoneLinesDto
-import com.minecraftmc22.foliaremote.data.protocol.ThemeMessage
-import com.minecraftmc22.foliaremote.data.protocol.DEFAULT_ACCENT
-import com.minecraftmc22.foliaremote.data.protocol.parseHexColor
 import com.minecraftmc22.foliaremote.data.protocol.QueueCoversMessage
 import com.minecraftmc22.foliaremote.data.protocol.QueueItemDto
 import com.minecraftmc22.foliaremote.data.protocol.QueueMessage
 import com.minecraftmc22.foliaremote.data.protocol.ServerEvent
 import com.minecraftmc22.foliaremote.data.protocol.SongDto
+import com.minecraftmc22.foliaremote.data.protocol.DEFAULT_ACCENT
 import com.minecraftmc22.foliaremote.data.remote.ConnectionState
-import com.minecraftmc22.foliaremote.data.remote.RemoteRepository
 import com.minecraftmc22.foliaremote.data.update.UpdateChecker
 import com.minecraftmc22.foliaremote.data.update.UpdateInfo
+import com.minecraftmc22.foliaremote.session.PlaybackEngine
 import com.minecraftmc22.foliaremote.session.RemoteMediaSessionService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
-/** 播放页 UI 状态。 */
+/** 播放页 UI 状态：播放快照来自 PlaybackEngine 单例，「穿透/置顶」这类窗口字段留在本机。 */
 data class PlayerUiState(
     val song: SongDto? = null,
     val playing: Boolean = false,
@@ -57,7 +51,7 @@ data class PlayerUiState(
     val coverUrl: String? = null,
     /** 经电脑端 /api/cover 代理后的地址；手机直接用这个加载，避免跨域与本地图。 */
     val coverProxyUrl: String? = null,
-    val lyrics: List<LineDto> = emptyList(),
+    val lyrics: List<com.minecraftmc22.foliaremote.data.protocol.LineDto> = emptyList(),
     val connection: ConnectionState = ConnectionState.Disconnected,
     val coverBitmap: Bitmap? = null,
     /** 电脑端编排好的手机端三行；null 表示退回歌曲原本的三行。 */
@@ -112,10 +106,9 @@ data class UpdateState(
 class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     private val settings = SettingsStore(app)
-    private val repository: RemoteRepository
 
-    private val _ui = MutableStateFlow(PlayerUiState())
-    val ui: StateFlow<PlayerUiState> = _ui.asStateFlow()
+    private val _ui: StateFlow<PlayerUiState>
+    val ui: StateFlow<PlayerUiState> get() = _ui
 
     /** 配对过的电脑列表 + 当前用的那台。 */
     private val _app = MutableStateFlow(AppSettings())
@@ -125,7 +118,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     private val _config = MutableStateFlow<ConfigMessage?>(null)
     val config: StateFlow<ConfigMessage?> = _config.asStateFlow()
 
-    /** 电脑端的播放队列（手机「播放列表」页）。null 表示还没拿到。 */
+    /** 电脑端当前的 SMTC 配置（手机改之前先读它）。 */
     private val _queue = MutableStateFlow<QueueMessage?>(null)
     val queue: StateFlow<QueueMessage?> = _queue.asStateFlow()
 
@@ -148,6 +141,15 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     private val _notice = MutableStateFlow<AppNotice?>(null)
     val notice: StateFlow<AppNotice?> = _notice.asStateFlow()
 
+    /** 窗口穿透/置顶：本机 UI 状态，真值以电脑端回推为准。 */
+    private data class WindowExtras(
+        val windowControl: Boolean = false,
+        val clickThrough: Boolean = false,
+        val alwaysOnTop: Boolean = false,
+    )
+
+    private val _window = MutableStateFlow(WindowExtras())
+
     /** 更新检查正在进行的协程：避免连点「检查更新」发一堆请求。 */
     private var updateJob: Job? = null
     /** 已经下好的更新包。权限没开时用户会点「重试」，没必要把 38MB 再下一遍。 */
@@ -155,44 +157,41 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     val isPaired: Boolean get() = _app.value.servers.isNotEmpty()
 
-    /** 最近一次服务器推送的 position 与本地时间，用于平滑插值。 */
-    private var lastServerPosition = 0.0
-    private var lastServerAtMs = 0L
-    private var lastPlaying = false
-    private var ticker: Job? = null
-    private var coverJob: Job? = null
-    private var currentCoverUrl: String? = null
-    /** 正在为哪个封面地址加载（避免 1Hz 状态重复触发同一张图的请求）。 */
-    private var coverJobUrl: String? = null
-    /** 已经成功加载过的封面地址。 */
-    private var loadedCoverKey: String? = null
-    private var lastSessionTickMs = 0L
-
     init {
-        repository = RemoteRepository(
-            scope = viewModelScope,
-            onEvent = ::onEvent,
-            onConnection = { state ->
-                _ui.value = _ui.value.copy(connection = state)
-            },
-        )
-        // 媒体按钮（通知/锁屏）命令 → 发给电脑。
-        RemoteMediaSessionService.commandHandler = { type, value -> sendCommand(type, value) }
+        // 连接、后台看门狗、通知刷新都在进程级单例里：Activity 在后台被回收后依然照常收帧换歌。
+        PlaybackEngine.ensure(getApplication())
+        PlaybackEngine.attach(::onEngineEvent)
+        _ui = combine(PlaybackEngine.snapshot, _window) { s, w ->
+            PlayerUiState(
+                song = s.song,
+                playing = s.playing,
+                positionSec = s.positionSec,
+                durationSec = s.durationSec,
+                coverUrl = s.coverUrl,
+                coverProxyUrl = s.coverProxyUrl,
+                lyrics = s.lyrics,
+                connection = s.connection,
+                coverBitmap = s.coverBitmap,
+                phone = s.phone,
+                phoneArtwork = s.phoneArtwork,
+                accentColor = s.accentColor,
+                liked = s.liked,
+                likeSupported = s.likeSupported,
+                windowControl = w.windowControl,
+                clickThrough = w.clickThrough,
+                alwaysOnTop = w.alwaysOnTop,
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlayerUiState())
 
         viewModelScope.launch {
             val stored = settings.settings.first()
             _app.value = stored
             stored.active?.let { server ->
-                if (server.token.isNotBlank()) {
-                    repository.configure(server.host, server.port, server.token, server.deviceName)
-                    repository.connect()
-                    RemoteMediaSessionService.start(getApplication())
-                }
+                if (server.token.isNotBlank()) PlaybackEngine.connectTo(server)
             }
             // 设置读出来之后再查更新：放在这里才不会因为「默认值是开、用户其实关了」而误查。
             if (stored.autoCheckUpdate) checkForUpdate(manual = false)
         }
-        startTicker()
     }
 
     // ------------------------------------------------------------------ 电脑管理
@@ -211,7 +210,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
      * 同一台电脑重复配对会替换旧条目，不会在列表里堆两条。
      */
     suspend fun pair(host: String, port: Int, code: String, deviceName: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val result = repository.pair(host, port, code, deviceName)
+        val result = PlaybackEngine.repository.pair(host, port, code, deviceName)
         if (!result.ok || result.token == null) {
             return@withContext Result.failure(Exception(result.error ?: "配对失败"))
         }
@@ -268,7 +267,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         }
         val next = current.copy(servers = rest, activeId = nextActive)
         viewModelScope.launch {
-            repository.unpair(target) // 尽力通知电脑端
+            PlaybackEngine.repository.unpair(target) // 尽力通知电脑端
             settings.save(next)
             _app.value = next
             val fallback = next.servers.firstOrNull { it.id == nextActive }
@@ -288,25 +287,19 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun connectTo(server: ServerEntry) {
-        _ui.value = PlayerUiState(connection = ConnectionState.Connecting)
         _config.value = null
         _queue.value = null
         _queueCovers.value = emptyMap()
-        currentCoverUrl = null
-        loadedCoverKey = null
-        coverJob?.cancel()
-        repository.configure(server.host, server.port, server.token, server.deviceName)
-        repository.connect()
-        RemoteMediaSessionService.start(getApplication())
+        _window.value = WindowExtras()
+        PlaybackEngine.connectTo(server)
     }
 
     fun disconnect() {
-        repository.disconnect()
-        _ui.value = PlayerUiState()
+        PlaybackEngine.disconnect()
         _config.value = null
         _queue.value = null
         _queueCovers.value = emptyMap()
-        RemoteMediaSessionService.stop(getApplication())
+        _window.value = WindowExtras()
     }
 
     fun clearNotice() {
@@ -315,15 +308,10 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------ 消息分流
 
-    private fun onEvent(event: ServerEvent) {
+    /** 引擎不消费的事件（队列 / 配置 / 撤销配对 / 在线搜索 / 样式 / 窗口）转到这里。 */
+    private fun onEngineEvent(event: ServerEvent) {
         when (event) {
-            is ServerEvent.Playback -> onState(event.message)
-            is ServerEvent.Config -> {
-                _config.value = event.config
-                // 手机端的三行是否显示封面由电脑端的设置决定：配置一到就套上，不用等下次换歌。
-                _ui.value = _ui.value.copy(phoneArtwork = event.config.options.phoneArtwork)
-                updateMediaSession()
-            }
+            is ServerEvent.Config -> _config.value = event.config
             is ServerEvent.Queue -> {
                 if (event.queue.version != _queue.value?.version) _queueCovers.value = emptyMap()
                 _queue.value = event.queue
@@ -334,26 +322,17 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             // 电脑端主窗口的穿透 / 置顶：以电脑端回的真值为准（它可能拒绝，Wayland 下置顶也会被忽略）。
-            is ServerEvent.Window -> _ui.value = _ui.value.copy(
+            is ServerEvent.Window -> _window.value = WindowExtras(
                 windowControl = event.window.available,
                 clickThrough = event.window.clickThrough,
                 alwaysOnTop = event.window.alwaysOnTop,
             )
             is ServerEvent.Revoked -> onRevoked(event.reason)
-            is ServerEvent.Theme -> onTheme(event.theme)
             is ServerEvent.Omni -> _omni.value = event.omni
             is ServerEvent.LyricStyles -> _lyricStyles.value = event.styles
             ServerEvent.Unknown -> Unit
+            else -> Unit
         }
-    }
-
-    /**
-     * 电脑端主题（模组 1.6.6+）：强调色跟着宿主换歌 / 切明暗变色。
-     * 解析不了的值（oklch() 等）保持上一帧——「没说」不等于「用默认色」。
-     */
-    private fun onTheme(theme: ThemeMessage) {
-        val accent = parseHexColor(theme.accent) ?: return
-        _ui.value = _ui.value.copy(accentColor = accent)
     }
 
     /** 电脑端把本机从设备表里删掉了：清掉这台电脑的配对，回配对页。 */
@@ -369,80 +348,11 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
             _notice.value = AppNotice(
                 if (reason == "revoked-by-host") "电脑端已取消这台手机的配对" else "配对已失效，请重新扫码",
             )
-            repository.disconnect()
+            PlaybackEngine.repository.disconnect()
+            PlaybackEngine.reset()
             val fallback = rest.firstOrNull()
-            if (fallback != null) connectTo(fallback) else _ui.value = PlayerUiState()
+            if (fallback != null) connectTo(fallback)
         }
-    }
-
-    private fun onState(message: com.minecraftmc22.foliaremote.data.protocol.StateMessage) {
-        // WebSocket/HTTP 回调在 OkHttp 线程，切主线程再写 UI 状态与 MediaSession。
-        viewModelScope.launch(Dispatchers.Main) {
-            // 电脑端每秒还会推一个 kind=position 的进度小包。它只带 position 与 state，
-            // 拿它当全量状态会把歌曲、封面、歌词一起清空——界面就会在「正在播放」和
-            // 「未在播放」之间反复跳，歌词也留不住。所以两种消息必须分开处理。
-            if (message.kind == "position") applyPosition(message) else applyState(message)
-        }
-    }
-
-    /** 进度小包：只推进进度与播放状态，其余字段（歌曲/封面/歌词）保持不动。 */
-    private fun applyPosition(message: com.minecraftmc22.foliaremote.data.protocol.StateMessage) {
-        lastServerPosition = message.position
-        lastServerAtMs = System.currentTimeMillis()
-        lastPlaying = message.state == "playing"
-        _ui.value = _ui.value.copy(
-            playing = lastPlaying,
-            positionSec = message.position,
-            // 时长也顺手接一下：切歌那一下的 state 里时长可能还是 0，进度包能把它补回来。
-            // 0 当作「这次没说」，不要把已经拿到的时长覆盖成 0。
-            durationSec = if (message.duration > 0) message.duration else _ui.value.durationSec,
-            // 手机端三行可能含歌词 / 进度条片段，电脑端每秒会带一份新的；没带就保持原样。
-            phone = message.phone ?: _ui.value.phone,
-        )
-        // 媒体会话的进度按秒更新就够了，没必要跟着 5Hz 的 UI ticker 反复重建。
-        val now = System.currentTimeMillis()
-        if (now - lastSessionTickMs >= 1000) {
-            lastSessionTickMs = now
-            updateMediaSession(positionOverride = message.position)
-        }
-    }
-
-    /** 全量状态：歌曲、播放状态、时长、封面、歌词一起更新。 */
-    private fun applyState(message: com.minecraftmc22.foliaremote.data.protocol.StateMessage) {
-        val position = message.position
-        lastServerPosition = position
-        lastServerAtMs = System.currentTimeMillis()
-        lastPlaying = message.state == "playing"
-        currentCoverUrl = message.coverUrl
-
-        val song = message.song
-        val hasSong = song != null
-        // 换歌的那一瞬间宿主还没解析出新歌的时长，state 里会是 0。同一首歌的时长不会突然变 0，
-        // 所以这时候保留旧值（换歌了就清零，等进度包把新时长带回来）。
-        val sameSong = song?.id != null && song.id == _ui.value.song?.id
-        val duration = when {
-            message.duration > 0 -> message.duration
-            sameSong -> _ui.value.durationSec
-            else -> 0.0
-        }
-        _ui.value = _ui.value.copy(
-            song = song,
-            playing = lastPlaying,
-            positionSec = if (hasSong) position else 0.0,
-            durationSec = if (hasSong) duration else 0.0,
-            // 喜欢状态：电脑端说了才算（null = 旧模组没这字段，保持现状并记住「不支持」）。
-            liked = message.liked ?: _ui.value.liked,
-            likeSupported = _ui.value.likeSupported || message.liked != null,
-            coverUrl = message.coverUrl,
-            coverProxyUrl = message.coverUrl?.let { repository.coverUrl(it) },
-            lyrics = if (hasSong) message.lyrics else emptyList(),
-            coverBitmap = if (hasSong && _ui.value.coverUrl == message.coverUrl) _ui.value.coverBitmap else null,
-            phone = message.phone,
-        )
-
-        // 封面异步加载（走电脑端代理），加载完更新 UI 与媒体通知。
-        loadCover(if (hasSong) message.coverUrl else null)
-        updateMediaSession()
     }
 
     // ------------------------------------------------------------------ SMTC 配置
@@ -450,7 +360,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     /** 打开设置页时拉一次；电脑端改了配置也会经 WS 主动推过来。 */
     fun reloadConfig() {
         viewModelScope.launch {
-            val fetched = repository.fetchConfig()
+            val fetched = PlaybackEngine.repository.fetchConfig()
             if (fetched != null && fetched.ok) {
                 _config.value = ConfigMessage(layout = fetched.layout, options = fetched.options)
             }
@@ -459,7 +369,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 提交改动。返回是否被接受；电脑端会回推一份归一化后的配置。 */
     suspend fun applyConfig(patch: ConfigPatch): Result<Unit> {
-        val result = repository.postConfig(patch)
+        val result = PlaybackEngine.repository.postConfig(patch)
         if (result.isSuccess) {
             delay(150) // 等电脑端把归一化后的配置推回来
             reloadConfig()
@@ -469,107 +379,9 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------ 播放
 
-    /** 1Hz tick：playing 时本地插值推进 position，让进度条/歌词平滑。 */
-    private fun startTicker() {
-        ticker?.cancel()
-        ticker = viewModelScope.launch {
-            while (isActive) {
-                delay(200)
-                val state = _ui.value
-                if (state.playing && state.durationSec > 0) {
-                    val elapsed = (System.currentTimeMillis() - lastServerAtMs) / 1000.0
-                    var next = lastServerPosition + elapsed
-                    if (next >= state.durationSec) next = state.durationSec
-                    _ui.value = state.copy(positionSec = next)
-                    val now = System.currentTimeMillis()
-                    if (now - lastSessionTickMs >= 1000) {
-                        lastSessionTickMs = now
-                        updateMediaSession(positionOverride = next)
-                    }
-                }
-                // 后台看门狗：通知/锁屏全靠状态帧刷新，App 在后台时 Doze / 厂商省电会把
-                // WebSocket 掐成「看着连着、实际收不到帧」的半死连接，通知就冻结在旧状态。
-                // 这里在后台也持续巡检：超过 15 秒没收到任何帧就静默重连（不必等用户回前台）。
-                if (_ui.value.connection is ConnectionState.Connected && lastServerAtMs > 0) {
-                    val now = System.currentTimeMillis()
-                    if (now - repository.lastMessageAtMs > STALE_THRESHOLD_MS &&
-                        now - lastHealAtMs > HEAL_INTERVAL_MS
-                    ) {
-                        lastHealAtMs = now
-                        _app.value.active?.let { active ->
-                            repository.configure(active.host, active.port, active.token, active.deviceName)
-                            repository.connect()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /** 上次后台自愈重连的时间，防止看门狗每 200ms 都去撞一次连接。 */
-    private var lastHealAtMs = 0L
-
-    private fun loadCover(url: String?) {
-        if (url.isNullOrBlank()) {
-            coverJob?.cancel()
-            coverJobUrl = null
-            loadedCoverKey = null
-            if (_ui.value.coverBitmap != null) _ui.value = _ui.value.copy(coverBitmap = null)
-            return
-        }
-        if (loadedCoverKey == url) return
-        if (coverJob?.isActive == true && coverJobUrl == url) return
-        val proxyUrl = repository.coverUrl(url) ?: return
-        coverJob?.cancel()
-        coverJobUrl = url
-        coverJob = viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val request = ImageRequest.Builder(getApplication()).data(proxyUrl).build()
-                val drawable = getApplication<Application>().imageLoader.execute(request).drawable
-                val bitmap = when (drawable) {
-                    is BitmapDrawable -> drawable.bitmap
-                    else -> drawable?.toBitmap()
-                }
-                withContext(Dispatchers.Main) {
-                    // 加载期间可能已经换歌了：只有当前歌曲的封面才写回 UI。
-                    if (currentCoverUrl == url && bitmap != null) {
-                        loadedCoverKey = url
-                        _ui.value = _ui.value.copy(coverBitmap = bitmap, coverProxyUrl = proxyUrl)
-                        updateMediaSession()
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "cover load failed", e)
-            }
-        }
-    }
-
-    private fun updateMediaSession(positionOverride: Double? = null) {
-        val state = _ui.value
-        // 手机通知/锁屏的三行：电脑端编排好的优先，没有就退回歌曲原本的字段。
-        // 这样「关掉手机端编排」与「模组还是旧版」落到同一个行为上，不需要两套判断。
-        val phone = state.phone
-        RemoteMediaSessionService.update(
-            context = getApplication(),
-            title = phone?.title?.ifBlank { null } ?: state.song?.title ?: "",
-            artist = phone?.artist ?: state.song?.artist ?: "",
-            album = phone?.album ?: state.song?.album ?: "",
-            cover = if (state.phoneArtwork) state.coverBitmap else null,
-            playing = state.playing,
-            positionSec = positionOverride ?: state.positionSec,
-            durationSec = state.durationSec,
-        )
-    }
-
     /** 发送控制命令（UI 按钮与媒体按钮共用）。 */
     fun sendCommand(type: String, value: Double? = null) {
-        repository.sendCommand(
-            CommandMessage(
-                type = type,
-                seconds = if (type == "seek") value else null,
-                volume = if (type == "setVolume") value else null,
-            )
-        )
+        PlaybackEngine.sendCommand(type, value)
     }
 
     fun playPause() = sendCommand(if (_ui.value.playing) "pause" else "toggle")
@@ -582,12 +394,12 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun setClickThrough(enabled: Boolean) {
         if (!_ui.value.windowControl) return
-        _ui.value = _ui.value.copy(
+        _window.value = _window.value.copy(
             clickThrough = enabled,
             // 退出穿透时顺手取消置顶：置顶按钮只在穿透期间出现，留着它就是「关不掉的置顶」。
-            alwaysOnTop = if (enabled) _ui.value.alwaysOnTop else false,
+            alwaysOnTop = if (enabled) _window.value.alwaysOnTop else false,
         )
-        repository.sendCommand(
+        PlaybackEngine.send(
             CommandMessage(
                 type = "window",
                 clickThrough = enabled,
@@ -599,8 +411,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     /** 「置顶」：电脑端主窗口保持在其他窗口之上（穿透期间才用得上）。 */
     fun setAlwaysOnTop(enabled: Boolean) {
         if (!_ui.value.windowControl) return
-        _ui.value = _ui.value.copy(alwaysOnTop = enabled)
-        repository.sendCommand(CommandMessage(type = "window", alwaysOnTop = enabled))
+        _window.value = _window.value.copy(alwaysOnTop = enabled)
+        PlaybackEngine.send(CommandMessage(type = "window", alwaysOnTop = enabled))
     }
 
     /**
@@ -608,11 +420,11 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
      * 之后队列变化（加歌/删歌/换歌）电脑端会自己推新的，不用反复轮询。
      */
     fun requestQueue() {
-        repository.sendCommand(CommandMessage(type = "queue"))
+        PlaybackEngine.send(CommandMessage(type = "queue"))
     }
 
     /** 把电脑端给的封面地址拼成带 token 的代理 URL（列表缩略图用）。 */
-    fun coverProxyUrl(url: String?): String? = repository.coverUrl(url?.ifBlank { null })
+    fun coverProxyUrl(url: String?): String? = PlaybackEngine.coverProxyUrl(url)
 
     /**
      * 点队列里的某一行 → 让电脑端播它。
@@ -621,7 +433,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
      * 不是就什么都不做，免得点 A 播成 B。
      */
     fun playQueueItem(item: QueueItemDto) {
-        repository.sendCommand(
+        PlaybackEngine.send(
             CommandMessage(
                 type = "playItem",
                 index = item.index,
@@ -644,7 +456,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun removeQueueItems(indexes: List<Int>) {
         if (indexes.isEmpty()) return
-        repository.sendCommand(
+        PlaybackEngine.send(
             CommandMessage(
                 type = "removeQueue",
                 indexes = indexes,
@@ -659,7 +471,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun moveQueueItem(from: Int, to: Int) {
         if (from < 0 || to < 0 || from == to) return
-        repository.sendCommand(
+        PlaybackEngine.send(
             CommandMessage(
                 type = "moveQueue",
                 from = from,
@@ -673,7 +485,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     fun searchOnline(query: String, providerId: String? = null) {
         val text = query.trim()
         if (text.isEmpty()) return
-        repository.sendCommand(
+        PlaybackEngine.send(
             CommandMessage(type = "searchOnline", query = text, providerId = providerId?.ifBlank { null }),
         )
     }
@@ -681,50 +493,31 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     /** 播放 / 加入队列搜索结果里的一首（歌曲句柄留在电脑端，这里只回传 searchId + 序号）。 */
     fun playSearchResult(searchId: String, index: Int, enqueue: Boolean) {
         if (searchId.isBlank()) return
-        repository.sendCommand(
+        PlaybackEngine.send(
             CommandMessage(type = "playSearch", searchId = searchId, index = index, enqueue = enqueue),
         )
     }
 
     /** 要一份电脑端歌词样式列表（打开「歌词样式」选择时调）。 */
     fun requestLyricStyles() {
-        repository.sendCommand(CommandMessage(type = "lyricStyles"))
+        PlaybackEngine.send(CommandMessage(type = "lyricStyles"))
     }
 
     /** 切换电脑端歌词样式（宿主可视化模式）。 */
     fun setLyricStyle(id: String) {
         if (id.isBlank()) return
-        repository.sendCommand(CommandMessage(type = "setLyricStyle", id = id))
+        PlaybackEngine.send(CommandMessage(type = "setLyricStyle", id = id))
     }
 
     /**
      * 回到前台：把状态对齐到电脑端现状。
      *
-     * 后台期间（Doze 掐网、电脑端单方面断开）可能错过换歌；更糟的是「看着连着、实际早收不到帧」
-     * 的半死连接——OkHttp 的 ping 要十几秒才判死，退避重连最长要等 30 秒，界面就一直停在旧歌上。
-     * 所以回前台时：连接不健康就立即重连，健康也拉一次全量快照兜底。
+     * 连接与看门狗已经常驻进程单例，正常情况下后台期间早就自己跟上换歌了；
+     * 这里兜底极端省电把整个进程冻住的场景——回前台时立刻检查连接新鲜度。
      */
     fun onAppForeground() {
-        val active = _app.value.active ?: return
-        if (active.token.isBlank()) return
-        when (_ui.value.connection) {
-            is ConnectionState.Connected -> {
-                val stale = System.currentTimeMillis() - repository.lastMessageAtMs > STALE_THRESHOLD_MS
-                if (stale) {
-                    repository.configure(active.host, active.port, active.token, active.deviceName)
-                    repository.connect()
-                } else {
-                    repository.fetchSnapshot()
-                }
-            }
-            is ConnectionState.Connecting -> Unit
-            else -> {
-                // 断着 / 上次失败：立即重连，别等退避计时器。
-                repository.configure(active.host, active.port, active.token, active.deviceName)
-                repository.connect()
-                RemoteMediaSessionService.start(getApplication())
-            }
-        }
+        if (_app.value.active?.token.isNullOrBlank()) return
+        PlaybackEngine.onAppForeground()
     }
 
     /** 歌词翻译开关（本机设置，不影响电脑端）。 */
@@ -849,20 +642,14 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        // 注意：这里不碰连接、看门狗与通知——它们归 PlaybackEngine（进程级单例）管。
+        // Activity 在后台被回收后，通知/锁屏要继续跟着电脑端换歌（1.10.2 修的核心问题）。
         updateJob?.cancel()
-        ticker?.cancel()
-        coverJob?.cancel()
-        repository.disconnect()
-        RemoteMediaSessionService.commandHandler = null
+        PlaybackEngine.detach(::onEngineEvent)
         super.onCleared()
     }
 
     companion object {
         private const val TAG = "RemoteViewModel"
-        /** 「连接健康」的判定：超过这么久没收到任何帧就当半死，回前台时强制重连。 */
-        private const val STALE_THRESHOLD_MS = 15_000L
-
-        /** 看门狗重连的最小间隔：网络真断了也得给重连留够失败的余地。 */
-        private const val HEAL_INTERVAL_MS = 10_000L
     }
 }
