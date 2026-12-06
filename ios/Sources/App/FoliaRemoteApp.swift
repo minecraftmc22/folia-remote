@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct FoliaRemoteApp: App {
@@ -43,9 +44,31 @@ struct RootView: View {
     }
 }
 
+/** 竖屏/横屏切换（对齐 Android 端播放页右上角的方向按钮）。Info.plist 已允许全部方向。 */
+enum OrientationLock {
+    /** 把窗口转到目标方向；用户之后手动转手机仍可自由旋转（按钮只负责「跳一下」）。 */
+    static func rotate(to target: UIInterfaceOrientationMask) {
+        if #available(iOS 16.0, *) {
+            for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: target))
+                scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
+        } else {
+            // iOS 15 没有 requestGeometryUpdate，用 KVC 骗 UIDevice 再全局重试旋转。
+            let value: Int
+            if target == .landscape {
+                value = UIInterfaceOrientation.landscapeRight.rawValue
+            } else {
+                value = UIInterfaceOrientation.portrait.rawValue
+            }
+            UIDevice.current.setValue(value, forKey: "orientation")
+            UIViewController.attemptRotationToDeviceOrientation()
+        }
+    }
+}
+
 /** 全局深色主题色。 */
-enum Theme {
-    static let backgroundTop = Color(red: 0.043, green: 0.071, blue: 0.125)
+enum Theme {    static let backgroundTop = Color(red: 0.043, green: 0.071, blue: 0.125)
     static let backgroundBottom = Color(red: 0.055, green: 0.082, blue: 0.149)
     static let card = Color.white.opacity(0.06)
     static let accent = Color(red: 0.494, green: 0.886, blue: 0.659)   // #7EE2A8

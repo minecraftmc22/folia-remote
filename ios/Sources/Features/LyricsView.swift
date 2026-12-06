@@ -1,55 +1,39 @@
 import SwiftUI
 
-/** 歌词页：滚动高亮 + 点行跳转；译文开关是本机显示偏好，译文随歌词行一起下发。 */
-struct LyricsView: View {
+/** 歌词面板：滚动高亮 + 点行跳转，歌词页 sheet 和横屏左栏共用。 */
+struct LyricsPane: View {
     @ObservedObject var session: RemoteSession
     let showTranslation: Bool
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationView {
-            ZStack {
-                Theme.background()
-                if session.lyrics.isEmpty {
-                    Text(session.song?.title == nil ? "没有在播" : "这首歌没有歌词")
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.5))
-                } else {
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 14) {
-                                ForEach(session.lyrics) { line in
-                                    lyricRow(line)
-                                        .id(line.id)
-                                }
-                                Color.clear.frame(height: 120)
-                            }
-                            .padding(.horizontal, 24)
-                            .padding(.top, 16)
-                        }
-                        .onChange(of: currentLineIndex) { index in
-                            guard index >= 0, index < session.lyrics.count else { return }
-                            withAnimation(.easeInOut(duration: 0.3)) {
-                                proxy.scrollTo(session.lyrics[index].id, anchor: .center)
-                            }
-                        }
-                    }
-                }
+        if session.lyrics.isEmpty {
+            VStack(spacing: 6) {
+                Text(session.song?.title == nil ? "没有在播" : "这首歌没有歌词")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.5))
             }
-            .navigationTitle(session.song?.title ?? "歌词")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("关闭") { dismiss() }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(session.lyrics) { line in
+                            lyricRow(line)
+                                .id(line.id)
+                        }
+                        Color.clear.frame(height: 120)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 16)
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { session.send(.queue) } label: {
-                        Image(systemName: "list.bullet")
+                .onChange(of: currentLineIndex) { index in
+                    guard index >= 0, index < session.lyrics.count else { return }
+                    withAnimation(.easeInOut(duration: 0.3)) {
+                        proxy.scrollTo(session.lyrics[index].id, anchor: .center)
                     }
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private var currentLineIndex: Int {
@@ -80,5 +64,34 @@ struct LyricsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/** 歌词页：横屏/竖屏都可用，包一层导航壳。 */
+struct LyricsView: View {
+    @ObservedObject var session: RemoteSession
+    let showTranslation: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Theme.background()
+                LyricsPane(session: session, showTranslation: showTranslation)
+            }
+            .navigationTitle(session.song?.title ?? "歌词")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { session.send(.queue) } label: {
+                        Image(systemName: "list.bullet")
+                    }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 }

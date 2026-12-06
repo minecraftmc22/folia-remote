@@ -15,20 +15,28 @@ struct HomeView: View {
     private var playing: Bool { session.playbackState == "playing" }
 
     var body: some View {
-        ZStack {
-            Theme.background()
-            VStack(spacing: 18) {
-                statusLine
-                cover
-                trackInfo
-                progressBlock
-                controls
-                links
-                if let phone = session.phone {
-                    phoneLinesPreview(phone)
+        GeometryReader { geo in
+            let landscape = geo.size.width > geo.size.height
+            ZStack {
+                Theme.background()
+                if landscape {
+                    landscapeBody(width: geo.size.width, height: geo.size.height)
+                } else {
+                    VStack(spacing: 18) {
+                        statusLine
+                        cover
+                        trackInfo
+                        progressBlock
+                        controls
+                        links
+                        if let phone = session.phone {
+                            phoneLinesPreview(phone)
+                        }
+                    }
+                    .padding(24)
                 }
             }
-            .padding(24)
+            .animation(.easeInOut(duration: 0.2), value: landscape)
         }
         // 屏幕常亮：只挂在播放页（设置里关掉立即收效，离开播放页自动恢复息屏）。
         .onAppear { UIApplication.shared.isIdleTimerDisabled = store.settings.keepScreenOn }
@@ -50,10 +58,64 @@ struct HomeView: View {
         }
     }
 
+    /** 横屏双栏（对齐 Android 端横屏）：左歌词，右封面 + 信息 + 进度 + 控制。 */
+    private func landscapeBody(width: CGFloat, height: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("歌词").font(.headline).foregroundStyle(.white)
+                    Spacer()
+                }
+                LyricsPane(session: session, showTranslation: store.settings.showTranslation)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.leading, 20)
+            .padding(.top, 12)
+
+            VStack(spacing: 14) {
+                HStack {
+                    ConnectionBadge(session: session, server: server, store: store)
+                    Spacer()
+                    orientationButton(target: .portrait)
+                }
+                cover
+                    .frame(maxHeight: min(height * 0.34, 220))
+                    .clipped()
+                trackInfo
+                progressBlock
+                controls
+                links
+            }
+            .padding(.trailing, 20)
+            .padding(.top, 12)
+            .frame(width: min(width * 0.42, height * 1.05))
+        }
+    }
+
+    /** 右上角的方向切换按钮（竖屏显示「横屏」，横屏显示「竖屏」），胶囊文字最直观。 */
+    private func orientationButton(target: UIInterfaceOrientationMask) -> some View {
+        Button {
+            OrientationLock.rotate(to: target)
+        } label: {
+            HStack(spacing: 4) {
+                // 图标只选 SF Symbols 1/2 就有的（iOS 15 全可用），避开新版本符号在 CI 上编译失败。
+                Image(systemName: target == .landscape ? "arrow.left.and.right" : "arrow.up.and.down")
+                Text(target == .landscape ? "横屏" : "竖屏")
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.white.opacity(0.75))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.white.opacity(0.08), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     private var statusLine: some View {
         HStack {
             ConnectionBadge(session: session, server: server, store: store)
             Spacer()
+            orientationButton(target: .landscape)
         }
     }
 

@@ -10,7 +10,9 @@ import UIKit
  * nowPlayingInfo 写了也不显示（远控类 App 的通用解法，Spotify Connect 同款）——
  * 连接期间用 AVAudioPlayer 循环放一段无声 PCM，配合 Info.plist 的 UIBackgroundModes=audio：
  * 既占住 Now Playing，又让 App 后台不被挂起（WS 顺带保活，对齐 Android 端前台服务）。
- * category 用 .playback + .mixWithOthers：不打断用户手机上正在放的本地音乐。
+ * category 用 .playback 且【不能带 .mixWithOthers】：系统规定「可混音」的会话永远
+ * 不会成为 Now Playing 应用（Apple 开发者论坛确认的硬性行为，1.7.0 控制中心一直
+ * 「未在播放」的根因）——代价是占位会打断手机上其他 App 的本地音乐，远程遥控必须独占。
  */
 @MainActor
 final class NowPlayingManager: ObservableObject {
@@ -44,7 +46,8 @@ final class NowPlayingManager: ObservableObject {
         installCommandHandlers()
         installInterruptionHandler()
         let audio = AVAudioSession.sharedInstance()
-        try? audio.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        // 绝不能加 .mixWithOthers：可混音会话在系统眼里是「背景音」，控制中心不认它。
+        try? audio.setCategory(.playback, mode: .default, options: [])
         try? audio.setActive(true)
         startSilence()
     }
