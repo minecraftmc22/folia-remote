@@ -84,6 +84,10 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 
 > Android 用 `v*` tag，iOS 用 `ios-v*` tag，两条线各自独立发版；两端应用内更新各查各的。
 
+- **1.10.1**（iOS 歌词主题色）：iOS 歌词颜色对齐 Android——**当前行主文字与译文用主题色**
+  （之前是白字），逐词高亮的当前词也染主题色；卡片去掉描边，只靠玻璃亮度区分当前行
+  （当前行更亮、其他行更暗），字号也同步（当前行 19pt / 其他 15pt）。
+
 - **1.10.0**（iOS 应用内更新 + Android 横竖屏修复）：iOS 新增**检查更新并安装**——
   设置页「检查更新」查 GitHub 最新 iOS 版，发现新版后**TrollStore 一键安装**
   （`apple-magnifier://install?url=` 自动下载覆盖、保留数据），没装 TrollStore 可

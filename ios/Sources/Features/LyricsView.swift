@@ -50,45 +50,43 @@ struct LyricsPane: View {
         return Button {
             session.send(.seek(seconds: line.start))
         } label: {
-            // 卡片式歌词（对齐 Android 端）：当前行强调色底 + 亮字，其他行半透明玻璃卡片。
+            // 卡片式歌词（颜色对齐 Android 端 LyricsPane）：当前行主文字/译文都用主题色，
+            // 卡片只是玻璃亮度不同（当前行更亮），无描边。
             VStack(alignment: .leading, spacing: 3) {
                 lyricText(line, active: current)
-                    .font(.body.weight(current ? .semibold : .regular))
+                    .font(.system(size: current ? 19 : 15, weight: current ? .semibold : .regular))
                     .fixedSize(horizontal: false, vertical: true)
                 if showTranslation, let translation = line.translation, !translation.isEmpty {
                     Text(translation)
-                        .font(.footnote)
-                        .foregroundStyle(current ? Color.white.opacity(0.75) : Color.white.opacity(0.4))
+                        .font(.system(size: current ? 14 : 12))
+                        .foregroundColor(current ? session.accentColor.opacity(0.8) : Color.white.opacity(0.5))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
             .background(
                 RoundedRectangle(cornerRadius: 14)
-                    .fill(current ? session.accentColor.opacity(0.18) : Color.white.opacity(0.06))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(current ? session.accentColor.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 1)
+                    .fill(Color.white.opacity(current ? 0.12 : 0.04))
             )
         }
         .buttonStyle(.plain)
     }
 
     /**
-     * 逐词高亮（对齐 Android 端 buildLyricText）：当前时间落在词的 [startTime, endTime)
-     * 内则该词加粗亮起，唱过的词变暗、没唱的次亮。
+     * 逐词高亮（颜色对齐 Android 端 buildLyricText）：当前词主题色加粗，唱过的变暗、没唱的次亮。
+     * 非逐词时当前行整行用主题色。
      * 只在「这一行是当前行」且词序列能拼回整行原文时逐词（西文歌词词不带空格，
      * 只有 fullText 里有，对不上时整行渲染避免错位）。
      */
     private func lyricText(_ line: LyricLine, active: Bool) -> Text {
+        let accent = session.accentColor
         let words = line.words ?? []
         let joined = words.map { $0.text ?? "" }.joined()
         let full = line.text.isEmpty ? joined : line.text
         guard active, words.count > 1, joined == full, !full.isEmpty else {
             // 注意这里返回的是 Text：Text.foregroundStyle 要 iOS 17，必须用 foregroundColor（iOS 13+）。
-            return Text(full.isEmpty ? "♪" : full).foregroundColor(.white)
+            return Text(full.isEmpty ? "♪" : full).foregroundColor(active ? accent : .white)
         }
         var result = Text("")
         for word in words {
@@ -97,7 +95,7 @@ struct LyricsPane: View {
             let done = session.position >= end
             let currentWord = session.position >= start && session.position < end
             var piece = Text(word.text ?? "")
-                .foregroundColor(currentWord ? .white : Color.white.opacity(done ? 0.55 : 0.85))
+                .foregroundColor(currentWord ? accent : Color.white.opacity(done ? 0.55 : 0.85))
             if currentWord { piece = piece.bold() }
             result = result + piece
         }
