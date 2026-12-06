@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var store: PairingStore
     @ObservedObject var session: RemoteSession
+    @ObservedObject var nowPlaying = NowPlayingManager.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var pendingRemove: ServerEntry?
@@ -68,6 +69,22 @@ struct SettingsView: View {
                         })
                     }
                     .buttonStyle(.plain)
+                }
+
+                SectionLabel("诊断")
+                Card {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("控制中心占位音频").font(.body).foregroundStyle(.white)
+                        Text(nowPlaying.placeholderStatus)
+                            .font(.footnote)
+                            .foregroundStyle(
+                                nowPlaying.placeholderStatus == "播放中"
+                                    ? session.accentColor
+                                    : Color.white.opacity(0.55)
+                            )
+                        Text("连接电脑且在播放时，控制中心应显示这首歌。这里若不是「播放中」，说明占位没起来——控制中心一定不会显示。")
+                            .font(.caption2).foregroundStyle(.white.opacity(0.4))
+                    }
                 }
 
                 SectionLabel("关于")

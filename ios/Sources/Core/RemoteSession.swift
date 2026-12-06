@@ -38,6 +38,18 @@ final class RemoteSession: ObservableObject {
     /** 电脑端撤销了这台设备：界面据此清配对回配对页，而不是停在报错上。 */
     @Published var wasRevoked: Bool = false
 
+    /** 当前这首是否被喜欢（模组 1.7.0+）。nil = 电脑端没说（旧模组），界面不显示红心。 */
+    @Published var liked: Bool?
+
+    /** 队列左侧封面表（键是队列位置，值是封面地址）：随 queueCovers 分片合并。 */
+    @Published var queueCovers: [String: String] = [:]
+
+    /** 在线搜索的最近一次应答（「在线搜索」页）。 */
+    @Published var omni: IncomingMessage?
+
+    /** 电脑端歌词样式列表 + 当前值（模组 1.7.0+）。 */
+    @Published var lyricStyles: IncomingMessage?
+
     private(set) var server: ServerEntry?
     private var task: URLSessionWebSocketTask?
     private var ticker: Timer?
@@ -82,6 +94,11 @@ final class RemoteSession: ObservableObject {
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
         connection = .idle
+        // 断开清掉会话级临时状态：重连后电脑端会重新推。
+        liked = nil
+        queueCovers = [:]
+        omni = nil
+        lyricStyles = nil
     }
 
     /** 断线重连：3 秒后回连同一台，直到用户切走或被撤销。 */
@@ -128,6 +145,8 @@ final class RemoteSession: ObservableObject {
             if let cover = message.coverUrl { coverUrl = cover }
             if let phone = message.phone { self.phone = phone }
             if let lyrics = message.lyrics { self.lyrics = lyrics }
+            // 电脑端没说（旧模组）保持上一帧；说了就跟着走（含「取消喜欢」）。
+            if message.liked != nil { liked = message.liked }
             // 控制中心 / 锁屏跟随电脑端播放状态。
             NowPlayingManager.shared.sync(
                 song: song,
@@ -156,6 +175,17 @@ final class RemoteSession: ObservableObject {
             queueCurrentIndex = message.currentIndex ?? -1
             queueKind = message.queueKind ?? ""
             queueVersion = message.version ?? ""
+            // 队列换了版本：旧封面表整表作废（分片会按新 version 重新合并进来）。
+            queueCovers = [:]
+        case "queueCovers":
+            // 分片下发：同 version 合并；对不上当前版本（乱序 / 迟到）直接丢。
+            if message.version == queueVersion, let covers = message.covers {
+                queueCovers.merge(covers) { _, new in new }
+            }
+        case "omni":
+            omni = message
+        case "lyricStyles":
+            lyricStyles = message
         case "config":
             config = ConfigPayload(layout: message.layout, options: message.options)
         case "window":

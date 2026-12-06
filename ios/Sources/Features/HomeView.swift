@@ -10,6 +10,7 @@ struct HomeView: View {
     @State private var showLyrics = false
     @State private var showQueue = false
     @State private var showSettings = false
+    @State private var showLyricStyles = false
 
     private var playing: Bool { session.playbackState == "playing" }
 
@@ -37,6 +38,9 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showLyrics) {
             LyricsView(session: session, showTranslation: store.settings.showTranslation)
+        }
+        .sheet(isPresented: $showLyricStyles) {
+            LyricStylesSheet(session: session)
         }
         .sheet(isPresented: $showQueue) {
             QueueView(session: session)
@@ -106,7 +110,7 @@ struct HomeView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 36) {
+        HStack(spacing: 28) {
             Button { session.send(.previous) } label: {
                 Image(systemName: "backward.fill").font(.title2)
             }
@@ -117,17 +121,29 @@ struct HomeView: View {
             Button { session.send(.next) } label: {
                 Image(systemName: "forward.fill").font(.title2)
             }
+            // 「喜欢」当前这首（电脑端模组 1.7.0+ 才有；旧模组 liked 为 nil 不显示红心）。
+            if session.liked != nil {
+                Button { session.send(.like) } label: {
+                    Image(systemName: session.liked == true ? "heart.fill" : "heart")
+                        .font(.title2)
+                        .foregroundStyle(session.liked == true ? session.accentColor : Color.white)
+                }
+            }
         }
         .foregroundStyle(.white)
         .buttonStyle(.plain)
     }
 
     private var links: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             linkButton("text.quote", "歌词") { showLyrics = true }
             linkButton("list.bullet", "队列") {
                 showQueue = true
                 session.send(.queue)
+            }
+            linkButton("paintpalette", "样式") {
+                showLyricStyles = true
+                session.send(.lyricStyles)
             }
             linkButton("gearshape", "设置") { showSettings = true }
         }

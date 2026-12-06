@@ -13,8 +13,16 @@ import UIKit
  * category 用 .playback + .mixWithOthers：不打断用户手机上正在放的本地音乐。
  */
 @MainActor
-final class NowPlayingManager {
+final class NowPlayingManager: ObservableObject {
     static let shared = NowPlayingManager()
+
+    /**
+     * 静音占位的实时状态（设置页显示，排查「控制中心未在播放」用）：
+     *  - 未连接：还没连上电脑
+     *  - 播放中：占位音频在出声，理论上控制中心该认这个 App
+     *  - 启动失败：play() 失败——每秒看门狗会继续重试
+     */
+    @Published var placeholderStatus: String = "未连接"
 
     private weak var session: RemoteSession?
     private var installed = false
@@ -50,6 +58,7 @@ final class NowPlayingManager {
         artworkTask = nil
         silencer?.stop()
         silencer = nil
+        placeholderStatus = "未连接"
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
@@ -112,7 +121,10 @@ final class NowPlayingManager {
             resume(silencer)
             return
         }
-        guard let player = try? AVAudioPlayer(data: Self.silentWav(seconds: 2, sampleRate: 8000)) else { return }
+        guard let player = try? AVAudioPlayer(data: Self.silentWav(seconds: 2, sampleRate: 8000)) else {
+            placeholderStatus = "启动失败（音频构造失败）"
+            return
+        }
         player.numberOfLoops = -1
         player.prepareToPlay()
         silencer = player
@@ -125,13 +137,18 @@ final class NowPlayingManager {
      * 而我们没检查的话 Now Playing 就永远占不住了——这里把激活和重试补上。
      */
     private func resume(_ player: AVAudioPlayer) {
-        if player.isPlaying { return }
+        if player.isPlaying {
+            placeholderStatus = "播放中"
+            return
+        }
         let audio = AVAudioSession.sharedInstance()
         try? audio.setActive(true)
-        if !player.play() {
+        if player.play() {
+            placeholderStatus = "播放中"
+        } else {
             // 会话还没就绪：再激活一次并重试。
             try? audio.setActive(true, options: [])
-            _ = player.play()
+            placeholderStatus = player.play() ? "播放中" : "启动失败（每秒自动重试）"
         }
     }
 

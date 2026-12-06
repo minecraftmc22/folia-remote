@@ -107,6 +107,8 @@ struct IncomingMessage: Codable {
     var phone: PhoneLines?
     var lyrics: [LyricLine]?
     var songId: String?
+    /** 当前这首是否被喜欢（模组 1.7.0+）。nil = 电脑端没说（旧模组），界面不显示红心。 */
+    var liked: Bool?
 
     // queue
     var items: [QueueItem]?
@@ -114,6 +116,8 @@ struct IncomingMessage: Codable {
     var currentIndex: Int?
     var queueKind: String?
     var version: String?
+    /** queueCovers：键是队列位置，值是封面地址（分片下发，同 version 合并）。 */
+    var covers: [String: String]?
 
     // window（1.6.5 起恒 available:false，iOS 直接不渲染这两个按钮）
     var available: Bool?
@@ -129,10 +133,55 @@ struct IncomingMessage: Codable {
     var layout: LayoutConfig?
     var options: OptionsConfig?
 
+    // omni（模组 1.7.0+，在线搜索应答）
+    var searchId: String?
+    var query: String?
+    var providers: [OmniProvider]?
+    var results: [OmniSong]?
+    var hasMore: Bool?
+    var error: String?
+    var at: Double?
+
+    // lyricStyles（模组 1.7.0+，电脑端歌词样式）
+    var current: String?
+    var styles: [LyricStyle]?
+
     // revoked
     var reason: String?
+}
 
-    // position 里没有 kind 之外的标记字段也没关系，电脑端每条都带 kind。
+/** 电脑端的一个在线音源（宿主 Omni）。 */
+struct OmniProvider: Codable, Equatable, Identifiable {
+    var id: String?
+    var label: String?
+    var selected: Bool?
+
+    var name: String { label ?? id ?? "" }
+}
+
+/** 在线搜索结果里的一首。字段压成一个字母（与队列同一套约定）。 */
+struct OmniSong: Codable, Equatable, Identifiable {
+    /** 单字母键名：i 序号 / t 歌名 / a 歌手 / r 专辑 / c 封面地址。 */
+    var i: Int?
+    var t: String?
+    var a: String?
+    var r: String?
+    var c: String?
+
+    var id: Int { i ?? 0 }
+    var title: String { t ?? "" }
+    var artist: String { a ?? "" }
+    var album: String { r ?? "" }
+    var cover: String { c ?? "" }
+}
+
+/** 电脑端的一个歌词样式（宿主可视化/歌词动画模式）。 */
+struct LyricStyle: Codable, Equatable, Identifiable {
+    var id: String?
+    var label: String?
+    var kind: String?
+
+    var name: String { label ?? id ?? "" }
 }
 
 // MARK: - 配对 / 发现
@@ -161,6 +210,13 @@ enum RemoteCommand {
     case seek(seconds: Double)
     case playItem(index: Int, ref: String)
     case moveQueue(from: Int, to: Int, version: String)
+    case shuffle
+    case like
+    case removeQueue(indexes: [Int], version: String)
+    case searchOnline(query: String, providerId: String?)
+    case playSearch(searchId: String, index: Int, enqueue: Bool)
+    case lyricStyles
+    case setLyricStyle(id: String)
 
     var payload: [String: Any] {
         switch self {
@@ -175,6 +231,19 @@ enum RemoteCommand {
             return ["type": "playItem", "index": index, "ref": ref]
         case .moveQueue(let from, let to, let version):
             return ["type": "moveQueue", "from": from, "to": to, "version": version]
+        case .shuffle: return ["type": "shuffle"]
+        case .like: return ["type": "like"]
+        case .removeQueue(let indexes, let version):
+            return ["type": "removeQueue", "indexes": indexes, "version": version]
+        case .searchOnline(let query, let providerId):
+            var p: [String: Any] = ["type": "searchOnline", "query": query]
+            if let providerId, !providerId.isEmpty { p["providerId"] = providerId }
+            return p
+        case .playSearch(let searchId, let index, let enqueue):
+            return ["type": "playSearch", "searchId": searchId, "index": index, "enqueue": enqueue]
+        case .lyricStyles: return ["type": "lyricStyles"]
+        case .setLyricStyle(let id):
+            return ["type": "setLyricStyle", "id": id]
         }
     }
 }
