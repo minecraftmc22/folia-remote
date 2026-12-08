@@ -7,7 +7,8 @@
 
 ## 功能
 
-- 配对电脑端有三种办法：**扫码**（`fmp://host:port/code`）、**局域网自动发现**（同一 Wi-Fi 下自动列出开着遥控的 Folia，点一台再输 6 位配对码）、**手动输入** `IP:端口 + 配对码`
+- 配对电脑端有三种办法：**扫码**（模组 1.8.2 起二维码是 `http://<ip>:<端口>/pair#<码>`，系统相机 / 微信也能扫，
+  页面先尝试拉起 App，没装则给出下载入口；App 自带的扫码器直接解析这个格式配对）、**局域网自动发现**（同一 Wi-Fi 下自动列出开着遥控的 Folia，点一台再输 6 位配对码）、**手动输入** `IP:端口 + 配对码`
 - 手机端控制 播放/暂停/下一首/上一首/跳转进度
 - 显示 封面 + 歌曲名 + 歌手 + 专辑 + 播放时长 + 逐词高亮歌词
 - 竖屏一列、**横屏左信息右歌词**：封面/歌曲信息/进度/控制收在左栏，右栏整块是滚动歌词（点一行跳到那一句）
@@ -57,7 +58,9 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 - 歌词：`state` 里带 `lyrics[]`，每行有 `fullText`（整行原文）、`words[]`（逐词时间戳）与 `translation`（译文，没有时为空串）
 - 控制：`{type: toggle|play|pause|next|previous|seek|setVolume}` 经 WS（或 `POST /api/command`）
 - 电脑端窗口：`{type:"window", clickThrough?, alwaysOnTop?}` 改电脑上 Folia 主窗口的穿透 / 置顶；电脑端回一条 `kind=window {available, clickThrough, alwaysOnTop}`（`available:false` 表示这版模组碰不到窗口，手机就不显示那两个按钮）。**模组 v1.6.5 起恒为 `available:false`**——Folia 没有公开的窗口接口，模组不再调用它的私有桥；协议保留，等宿主提供公开接口后可以直接接上
-- 播放列表：`{type:"queue"}` 要队列 → 电脑端回一条 `kind=queue`（`items[{i,t,a,r}]` + `length/currentIndex/queueKind`，最多 500 条）；`{type:"playItem", index, ref}` 点歌
+- 播放列表：`{type:"queue"}` 要队列 → 电脑端回一条 `kind=queue`（`items[{i,t,a,r}]` + `length/currentIndex/queueKind`，一次 500 条）；
+  滑到末尾再发 `{type:"queuePage", offset, limit}` 要下一批（模组 1.8.2+），电脑端回 `kind=queuePage`
+  （同一个 `version`，手机按 `i` 去重后接在后面；版本对不上的页直接丢）；`{type:"playItem", index, ref}` 点歌
 - 队列操作（模组 1.7.1+）：`{type:"shuffle"}` 随机打乱；`{type:"removeQueue", indexes, version}` 批量删除；
   `{type:"moveQueue", from, to, version}`（模组 1.7.2+）拖动重排
   （电脑端读队列 → 过滤 / 重排 → `replaceQueue` 原子替换，版本不符整体拒绝）
@@ -84,6 +87,17 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 
 > Android 用 `v*` tag，iOS 用 `ios-v*` tag，两条线各自独立发版；两端应用内更新各查各的。
 
+- **1.10.10**（播放列表分批加载 + 扫描 / 深链 / 两个闪退）：配合模组 1.8.2——播放列表先给 500 首，
+  滑到末尾自动再要 500 首（`{type:"queuePage", offset, limit}` → `kind=queuePage`，同一个 version
+  才拼接），副标题显示「已加载 N 首，继续下滑加载更多」。扫码器认模组 1.8.2 的新二维码
+  `http://<ip>:<端口>/pair#<码>`（旧的 `fmp://` 与纯文本仍认）；iOS 注册 `fmp://` 深链，
+  用系统相机扫新码可直接拉起 App 并配对。
+  **修 iOS「配对 → 局域网 → 搜索」闪退**：旧实现把 16 字节的 `sockaddr` 与 2048 字节缓冲区交给
+  `recvfrom`，收到电脑应答时内核越界写内存；改用 `sockaddr_storage` + `withUnsafeMutableBytes`，
+  并挡住连点重复扫描；搜不到时会说明原因（本地网络权限被拒 / 广播发不出去）。
+  **修 iOS「设置 → 检查更新，新版本弹窗一出现就崩溃」**：主页与设置页各挂了一个绑定同一个
+  `showSheet` 的 sheet，设置页又正是主页弹出的 sheet，两处同时弹时 UIKit 报 already-presenting；
+  现在主页那份只服务横幅、设置页用自己的弹窗，查完由它自己决定是否弹出。
 - **1.10.9**（电脑端设备表 + 我的电脑）：配合模组 1.8.1——手机连接时上报 **平台 / 系统版本 /
   App 版本**，电脑端「已配对设备」每行显示 `Android 15 · App 1.10.9`；电脑端可直接**断开**某台设备
   （发 `kind=disconnected` 后关连接，**保留配对**），手机收到后停住且不会自动重连，等用户手动点「连接」；

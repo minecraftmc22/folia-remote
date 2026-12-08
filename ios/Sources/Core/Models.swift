@@ -203,10 +203,47 @@ struct DiscoveredServer: Identifiable, Equatable {
     var id: String { "\(host):\(port)" }
 }
 
-// MARK: - 命令构造
+/**
+ * 配对链接的解析：三种形态都认。
+ *
+ *   - `http://<ip>:<port>/pair#<6 位码>`：模组 1.8.2 起的二维码（系统相机 / 微信扫出来是它）；
+ *   - `fmp://<ip>:<port>/<6 位码>`：旧版二维码，也是本 App 的深链（落地页会尝试拉起它）；
+ *   - 直接扫到的 `<ip>:<port>/<6 位码>` 纯文本。
+ */
+enum PairLink {
+    static func parse(_ raw: String) -> (host: String, port: Int, code: String)? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let scheme = text.range(of: "://") {
+            text = String(text[scheme.upperBound...])
+        }
+        guard let slash = text.firstIndex(of: "/") else { return nil }
+        let hostPort = String(text[text.startIndex..<slash])
+        let tail = String(text[text.index(after: slash)...])
+        guard let colon = hostPort.lastIndex(of: ":") else { return nil }
+        let host = String(hostPort[hostPort.startIndex..<colon])
+        let portText = String(hostPort[hostPort.index(after: colon)...])
+        guard !host.isEmpty, let port = Int(portText), port > 0, port <= 65535 else { return nil }
 
+        // 码可能落在 #片段（落地页）或 ?c=（手抄的地址），也可能就是路径第一段。
+        var code = ""
+        if let hash = tail.firstIndex(of: "#") {
+            code = String(tail[tail.index(after: hash)...].prefix(while: { $0.isNumber }))
+        }
+        if code.count != 6, let query = tail.range(of: "c=") {
+            code = String(tail[query.upperBound...].prefix(while: { $0.isNumber }))
+        }
+        if code.count != 6 {
+            code = String(tail.prefix(while: { $0.isNumber }))
+        }
+        guard code.count == 6 else { return nil }
+        return (host, port, code)
+    }
+}
+
+// MARK: - 命令构造
 enum RemoteCommand {
     case toggle, play, pause, next, previous, queue
+    case queuePage(offset: Int, limit: Int)
     case seek(seconds: Double)
     case playItem(index: Int, ref: String)
     case moveQueue(from: Int, to: Int, version: String)
@@ -226,6 +263,8 @@ enum RemoteCommand {
         case .next: return ["type": "next"]
         case .previous: return ["type": "previous"]
         case .queue: return ["type": "queue"]
+        case .queuePage(let offset, let limit):
+            return ["type": "queuePage", "offset": offset, "limit": limit]
         case .seek(let s): return ["type": "seek", "seconds": s]
         case .playItem(let index, let ref):
             return ["type": "playItem", "index": index, "ref": ref]

@@ -112,6 +112,10 @@ data class CommandMessage(
     val to: Int? = null,
     /** `removeQueue` / `moveQueue` 用：手机看到的队列版本（电脑端核对，变了就整体拒绝）。 */
     val version: String? = null,
+    /** `queuePage` 用：从队列的第几条开始要（= 手机上已经加载的条数）。 */
+    val offset: Int? = null,
+    /** `queuePage` 用：这一批最多要几条（不传按电脑端的一次 500 条）。 */
+    val limit: Int? = null,
     /** `searchOnline` 用：搜索词。 */
     val query: String? = null,
     /** `searchOnline` 用：指定在线音源（留空用电脑端当前选中的）。 */
@@ -174,6 +178,23 @@ data class QueueCoversMessage(
     val kind: String = "queueCovers",
     val version: String = "",
     val covers: Map<String, String> = emptyMap(),
+    val at: Long = 0L,
+)
+
+/**
+ * 播放列表的下一批（`kind` 固定是 "queuePage"，模组 1.8.2+ 起）。
+ *
+ * 队列一次给 500 首，滑到末尾再要下一批 500 首。`offset` 是这批的起始位置，
+ * `items` 里的 `i` 仍然是队列里的绝对位置，所以可以直接接在已有的列表后面。
+ * `version` 必须和手上的队列版本一致——队列刚被别处改过时这一页是过期的，不能拼进去。
+ */
+@Serializable
+data class QueuePageMessage(
+    val kind: String = "queuePage",
+    val version: String = "",
+    @SerialName("offset") val offset: Int = 0,
+    val items: List<QueueItemDto> = emptyList(),
+    val length: Int = 0,
     val at: Long = 0L,
 )
 
@@ -372,6 +393,8 @@ sealed interface ServerEvent {
     data class Config(val config: ConfigMessage) : ServerEvent
     data class Queue(val queue: QueueMessage) : ServerEvent
     data class QueueCovers(val covers: QueueCoversMessage) : ServerEvent
+    /** 播放列表的下一批（模组 1.8.2+）；旧模组不会发这种帧。 */
+    data class QueuePage(val page: QueuePageMessage) : ServerEvent
     data class Window(val window: WindowMessage) : ServerEvent
     data class Theme(val theme: ThemeMessage) : ServerEvent
     data class Omni(val omni: OmniMessage) : ServerEvent
@@ -409,6 +432,8 @@ fun parseServerEvent(text: String): ServerEvent = try {
         // 队列必须单独分流：拿它当全量 state 解析会把正在播放的歌清掉。
         "queue" -> ServerEvent.Queue(RemoteJson.decodeFromString<QueueMessage>(text))
         "queueCovers" -> ServerEvent.QueueCovers(RemoteJson.decodeFromString<QueueCoversMessage>(text))
+        // 队列翻页（模组 1.8.2+）：一批里只有 items，当 state 解析同样会把歌曲清空。
+        "queuePage" -> ServerEvent.QueuePage(RemoteJson.decodeFromString<QueuePageMessage>(text))
         // 电脑端窗口的两个开关：只带两个布尔值，也不能当 state 解析（会把歌曲清空）。
         "window" -> ServerEvent.Window(RemoteJson.decodeFromString<WindowMessage>(text))
         // 主题跟随（模组 1.6.6+）：只带三个颜色串，同样不能当 state 解析。

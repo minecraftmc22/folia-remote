@@ -16,6 +16,9 @@ struct SettingsView: View {
     /** 正在改备注的那台电脑；非 nil 时弹备注编辑页。 */
     @State private var noteTarget: ServerEntry?
     @State private var noteText = ""
+    /// 设置页自己的更新弹窗：只有这一处呈现它（主页那个只给横幅用），避免同一个
+    /// showSheet 被两处绑定、两个 sheet 同时弹导致 UIKit 崩。
+    @State private var showUpdateSheet = false
     @ObservedObject private var updater = UpdateManager.shared
 
     var body: some View {
@@ -100,7 +103,10 @@ struct SettingsView: View {
                 }
                 Card {
                     Button {
-                        updater.check(manual: true)
+                        Task {
+                            // 查完再自己弹：查不到新版本就什么都不做，状态文案会变。
+                            if await updater.checkAndWait() { showUpdateSheet = true }
+                        }
                     } label: {
                         Row(
                             title: updateRowTitle,
@@ -125,8 +131,13 @@ struct SettingsView: View {
             .sheet(isPresented: $showEditor) {
                 SmtcEditorView(session: session)
             }
-            .sheet(item: updateSheetInfo) { info in
-                UpdateSheet(info: info, accent: session.accentColor)
+            // 更新弹窗（设置页自己这一份，见 showUpdateSheet 的注释）。
+            .sheet(isPresented: $showUpdateSheet) {
+                if case .available(let info) = updater.state {
+                    UpdateSheet(info: info, accent: session.accentColor)
+                } else {
+                    UpdateUnavailableView()
+                }
             }
             .sheet(isPresented: $showAddPair) {
                 PairView(store: store, session: session)
@@ -168,17 +179,6 @@ struct SettingsView: View {
     }
 
     /// sheet(item:) 用：点「检查更新」发现新版本后立即弹窗（manual 检查直接弹）。
-    private var updateSheetInfo: Binding<IOSUpdateInfo?> {
-        Binding(
-            get: {
-                guard updater.showSheet else { return nil }
-                if case .available(let info) = updater.state { return info }
-                return nil
-            },
-            set: { newValue in if newValue == nil { updater.showSheet = false } }
-        )
-    }
-
     private func serverRow(_ entry: ServerEntry) -> some View {
         let active = entry.id == store.settings.activeId
         let connected = active && session.connection == .connected

@@ -53,22 +53,39 @@ final class UpdateManager: ObservableObject {
     var currentVersion: String { AppInfo.version }
 
     /// 进设置页或首次进主页时调用：拉一次最新版本。
+    ///
+    /// 只改 `state`，**不**自己打开弹窗——弹窗由发起查询的那个界面自己呈现：
+    /// 主页有横幅（点横幅才弹），设置页有「检查更新」行。以前这里统一置
+    /// `showSheet = true`，而主页和设置页各挂了一个绑同一个 `showSheet` 的 sheet，
+    /// 在设置页点检查更新时两处同时弹，设置页本身又正是主页弹出的 sheet，
+    /// UIKit 报「already presenting」直接崩。
     func check(manual: Bool) {
         if !manual && autoCheckedThisLaunch { return }
         autoCheckedThisLaunch = true
         state = .checking
-        Task {
-            do {
-                let info = try await Self.fetchLatest()
-                if Self.isNewer(info.version, than: currentVersion) {
-                    state = .available(info)
-                    if manual { showSheet = true }
-                } else {
-                    state = .upToDate
-                }
-            } catch {
-                state = .failed(error.localizedDescription)
+        Task { await refreshState() }
+    }
+
+    /// 设置页「检查更新」用：等这次查询结束，返回是否查到了新版本（由它决定弹不弹）。
+    @discardableResult
+    func checkAndWait() async -> Bool {
+        autoCheckedThisLaunch = true
+        state = .checking
+        await refreshState()
+        if case .available = state { return true }
+        return false
+    }
+
+    private func refreshState() async {
+        do {
+            let info = try await Self.fetchLatest()
+            if Self.isNewer(info.version, than: currentVersion) {
+                state = .available(info)
+            } else {
+                state = .upToDate
             }
+        } catch {
+            state = .failed(error.localizedDescription)
         }
     }
 

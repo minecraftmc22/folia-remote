@@ -1,5 +1,24 @@
 import SwiftUI
 
+/**
+ * 兜底页：`showSheet` 被打开时状态已经不是「有新版本」（比如期间又被查了一次）。
+ * 只给一个能关掉的页面，别让主页那张弹窗变成一片空白。
+ */
+struct UpdateUnavailableView: View {
+    @ObservedObject private var updater = UpdateManager.shared
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text("没有可用的更新").foregroundStyle(.white)
+            Button("关闭") { updater.showSheet = false }
+                .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.background())
+        .preferredColorScheme(.dark)
+    }
+}
+
 /** 发现新版本时的弹窗：版本号、体积、更新日志 + TrollStore 安装 / Safari 下载。 */
 struct UpdateSheet: View {
     @ObservedObject var updater = UpdateManager.shared
@@ -86,7 +105,12 @@ struct UpdateSheet: View {
             }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("关闭") { dismiss() }
+                    // 同时把 showSheet 归零：这个弹窗现在由 RootView 用 isPresented 呈现，
+                    // 只 dismiss() 在某些系统版本上不会回写绑定，会立刻又弹一次。
+                    Button("关闭") {
+                        updater.showSheet = false
+                        dismiss()
+                    }
                 }
             }
             .alert("打不开 TrollStore", isPresented: $trollFailed) {

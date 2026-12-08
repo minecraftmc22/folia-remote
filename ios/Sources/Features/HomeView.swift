@@ -50,8 +50,15 @@ struct HomeView: View {
         .onChange(of: store.settings.keepScreenOn) { value in
             UIApplication.shared.isIdleTimerDisabled = value
         }
-        .sheet(item: updateSheetInfo) { info in
-            UpdateSheet(info: info, accent: session.accentColor)
+        // 更新弹窗只有主页这一处呈现（横幅点开）。设置页不要再挂一个绑同一个
+        // showSheet 的 sheet：在设置页里点「检查更新」时两处同时弹，而设置页本身
+        // 就是主页弹出来的 sheet，UIKit 会报 already-presenting 直接崩。
+        .sheet(isPresented: $updater.showSheet) {
+            if case .available(let info) = updater.state {
+                UpdateSheet(info: info, accent: session.accentColor)
+            } else {
+                UpdateUnavailableView()
+            }
         }
         .sheet(isPresented: $showLyrics) {
             LyricsView(session: session, showTranslation: store.settings.showTranslation)
@@ -147,18 +154,6 @@ struct HomeView: View {
             }
             .buttonStyle(.plain)
         }
-    }
-
-    /// sheet(item:) 用：updater.showSheet 为 true 且有新版本信息时才弹（点横幅打开）。
-    private var updateSheetInfo: Binding<IOSUpdateInfo?> {
-        Binding(
-            get: {
-                guard updater.showSheet else { return nil }
-                if case .available(let info) = updater.state { return info }
-                return nil
-            },
-            set: { newValue in if newValue == nil { updater.showSheet = false } }
-        )
     }
 
     private var statusLine: some View {

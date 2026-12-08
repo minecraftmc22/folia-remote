@@ -29,6 +29,8 @@ final class RemoteSession: ObservableObject {
     @Published var phone: PhoneLines?
     @Published var lyrics: [LyricLine] = []
     @Published var queue: [QueueItem] = []
+    /// 队列总长（可能大于已加载的条数：手机分批加载，一次 500 首）。
+    @Published var queueLength: Int = 0
     @Published var queueCurrentIndex: Int = -1
     @Published var queueKind: String = ""
     @Published var queueVersion: String = ""
@@ -103,6 +105,9 @@ final class RemoteSession: ObservableObject {
         connect(to: entry)
     }
 
+    /// 会话里正在等播放列表的下一批：列表尾巴会被反复渲染，不挡住会在同一位置连发请求。
+    private var queuePagePending = false
+
     /// 手动刷新队列：要一份新队列；1.5 秒没等到新版本，说明连接半死，直接重连。
     func refreshQueue() {
         let before = queueVersion
@@ -110,6 +115,19 @@ final class RemoteSession: ObservableObject {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             if queueVersion == before { refresh() }
+        }
+    }
+
+    /// 播放列表滑到已加载的末尾：再要 500 首（电脑端模组 1.8.2+）。
+    /// 已经拿全了、或者上一批还没回来就不发；旧模组不认这个命令，界面因此停在已加载的部分。
+    func loadMoreQueue() {
+        guard !queuePagePending, !queue.isEmpty, queue.count < queueLength else { return }
+        queuePagePending = true
+        send(.queuePage(offset: queue.count, limit: 500))
+        Task { @MainActor in
+            // 4 秒还没回音（旧模组）：放开标记，下次滑到底还能再试。
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            queuePagePending = false
         }
     }
 
@@ -204,11 +222,22 @@ final class RemoteSession: ObservableObject {
             )
         case "queue":
             queue = message.items ?? []
+            queueLength = message.length ?? queue.count
+            queuePagePending = false
             queueCurrentIndex = message.currentIndex ?? -1
             queueKind = message.queueKind ?? ""
             queueVersion = message.version ?? ""
             // 队列换了版本：旧封面表整表作废（分片会按新 version 重新合并进来）。
             queueCovers = [:]
+        case "queuePage":
+            // 下一批（模组 1.8.2+）：版本对得上才拼——队列刚被别处改过时这一页是过期的。
+            queuePagePending = false
+            if message.version == queueVersion, let items = message.items, !items.isEmpty {
+                let seen = Set(queue.map { $0.i })
+                let fresh = items.filter { !seen.contains($0.i) }
+                queue.append(contentsOf: fresh)
+                if let length = message.length, length > queueLength { queueLength = length }
+            }
         case "queueCovers":
             // 分片下发：同 version 合并；对不上当前版本（乱序 / 迟到）直接丢。
             if message.version == queueVersion, let covers = message.covers {

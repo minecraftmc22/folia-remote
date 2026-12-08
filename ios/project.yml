@@ -5,7 +5,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "1.10.9"
+    MARKETING_VERSION: "1.10.10"
     CURRENT_PROJECT_VERSION: 1
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: ""
@@ -23,7 +23,7 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: Folia 遥控
-        CFBundleShortVersionString: "1.10.9"
+        CFBundleShortVersionString: "1.10.10"
         CFBundleVersion: "1"
         UILaunchScreen: {}
         UIBackgroundModes:
@@ -36,6 +36,11 @@ targets:
         NSLocalNetworkUsageDescription: 在同一局域网内查找并连接开着手机遥控的 Folia 电脑
         ITSAppUsesNonExemptEncryption: false
         UIRequiresFullScreen: true
+        # fmp:// 深链：电脑端二维码落地页会尝试用它把 App 拉起来并直接配对。
+        CFBundleURLTypes:
+          - CFBundleURLName: com.minecraftmc22.foliaremote.ios
+            CFBundleURLSchemes:
+              - fmp
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.minecraftmc22.foliaremote.ios

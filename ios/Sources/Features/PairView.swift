@@ -79,20 +79,13 @@ struct PairView: View {
         }
     }
 
-    /** 二维码内容是 `fmp://<ip>:<port>/<6位码>`，也顺手兼容 http(s) 链接形态。 */
+    /** 二维码内容是 `http://<ip>:<port>/pair#<码>`（模组 1.8.2 起），也兼容旧的 `fmp://<ip>:<port>/<码>`。 */
     private func handleQr(_ text: String) {
-        let pattern = "^fmp://([^/:]+):(\\d+)/(.+)$"
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              match.numberOfRanges >= 4,
-              let host = Range(match.range(at: 1), in: text).map({ String(text[$0]) }),
-              let portText = Range(match.range(at: 2), in: text).map({ String(text[$0]) }),
-              let port = Int(portText),
-              let codeText = Range(match.range(at: 3), in: text).map({ String(text[$0]) }) else {
+        guard let link = PairLink.parse(text) else {
             qrHint = "这不是 JES 的配对码（\(text.prefix(40))…）"
             return
         }
-        Task { await pair(host: host, port: port, code: codeText) }
+        Task { await pair(host: link.host, port: link.port, code: link.code) }
     }
 
     struct QrScannerView: View {
@@ -161,12 +154,17 @@ struct PairView: View {
     // 不标 @MainActor 会在后台线程写 State 直接崩溃（点「搜索」闪退就是它）。
     @MainActor
     private func discover() async {
+        // 连点两下会同时跑两次扫描（各开一个 socket）：按钮虽然 disabled，任务已经排上了。
+        guard !discovering else { return }
         discovering = true
         lanHint = ""
         discovered = []
         let result = await LanDiscovery().scan()
-        discovered = result
-        if result.isEmpty {
+        discovered = result.servers
+        if let error = result.error {
+            // 扫描本身失败（拿不到 socket / 广播发不出去）：把原因说出来，别让用户对着空白猜。
+            lanHint = error
+        } else if result.servers.isEmpty {
             lanHint = "没搜到：确认电脑端开关已打开（服务在监听）；仍搜不到多半是路由器隔离或防火墙，可以用「手动输入」。"
         }
         discovering = false
@@ -207,44 +205,13 @@ struct PairView: View {
         pairing = true
         message = nil
         defer { pairing = false }
-        var components = URLComponents(string: "http://\(host):\(port)/api/pair")
-        components?.queryItems = []
-        guard let url = components?.url else {
-            message = "地址不合法"
-            return
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let deviceName = UIDevice.current.name.isEmpty ? "iPhone" : UIDevice.current.name
-        // 顺带报平台与版本：电脑端设备表里配对完就能显示「iOS 17 · App 1.10.9」。
-        request.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "code": code,
-            "deviceName": deviceName,
-            "platform": "ios",
-            "osVersion": UIDevice.current.systemVersion,
-            "appVersion": AppInfo.version,
-        ])
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let decoded = try? JSONDecoder().decode(PairResponse.self, from: data)
-            guard status == 200, let token = decoded?.token, !token.isEmpty else {
-                // 电脑端对错误码有语义：expired（码过期）/ used（码已被用）/ bad-code（码不对）。
-                message = "配对失败（\(status)）：\(decoded?.error ?? "请重试")"
-                return
-            }
-            store.add(ServerEntry(
-                host: host,
-                port: port,
-                token: token,
-                tokenHash: decoded?.tokenHash ?? "",
-                name: host
-            ))
+            // 真正的 HTTP 配对在 PairingStore 里：外部深链（fmp://）也走同一条路。
+            _ = try await store.pair(host: host, port: port, code: code)
             // 从设置页的「添加新电脑」进来时收掉自己；作为根视图时 dismiss 是无害的空操作。
             dismiss()
         } catch {
-            message = "连不上电脑：\(error.localizedDescription)"
+            message = (error as? LocalizedError)?.errorDescription ?? "连不上电脑：\(error.localizedDescription)"
         }
     }
 }

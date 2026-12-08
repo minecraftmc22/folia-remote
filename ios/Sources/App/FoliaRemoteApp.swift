@@ -17,6 +17,8 @@ struct FoliaRemoteApp: App {
 struct RootView: View {
     @ObservedObject var store: PairingStore
     @ObservedObject var session: RemoteSession
+    /// 外部深链配对失败时的提示（成功不需要提示：界面自己就切到播放页了）。
+    @State private var deepLinkError: String?
 
     var body: some View {
         Group {
@@ -31,6 +33,16 @@ struct RootView: View {
         .onAppear(perform: syncConnection)
         .onChange(of: store.settings.activeId) { _ in syncConnection() }
         .onChange(of: store.settings.servers) { _ in syncConnection() }
+        // 扫码落地页把 App 拉起来（fmp://host:port/code）：直接配对待连的那台电脑。
+        .onOpenURL(perform: handleOpenURL)
+        .alert("配对失败", isPresented: Binding(
+            get: { deepLinkError != nil },
+            set: { if !$0 { deepLinkError = nil } }
+        )) {
+            Button("好", role: .cancel) { deepLinkError = nil }
+        } message: {
+            Text(deepLinkError ?? "")
+        }
     }
 
     private func syncConnection() {
@@ -40,6 +52,24 @@ struct RootView: View {
         }
         if session.server?.id != active.id {
             session.connect(to: active)
+        }
+    }
+
+    /**
+     * 外部深链配对。
+     *
+     * 手机上装了 App 时，扫码落地页会立刻用 `fmp://host:port/code` 把 App 拉起来——这里
+     * 直接拿链接里的码配对，用户不用再点一次「扫码」。配对成功后 `settings.servers` 变化，
+     * 上面的 onChange 会把会话接到这台电脑上。
+     */
+    private func handleOpenURL(_ url: URL) {
+        guard let link = PairLink.parse(url.absoluteString) else { return }
+        Task { @MainActor in
+            do {
+                _ = try await store.pair(host: link.host, port: link.port, code: link.code)
+            } catch {
+                deepLinkError = (error as? LocalizedError)?.errorDescription ?? "配对失败"
+            }
         }
     }
 }

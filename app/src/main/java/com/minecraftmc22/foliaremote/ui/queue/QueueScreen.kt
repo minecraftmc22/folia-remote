@@ -130,7 +130,9 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(queue?.version) {
+    // key 里带上条数：播放列表翻页（滑到底再加载 500 首）时本地顺序要跟着长，否则
+    // 新加载的那批不在 order 里，拖动排序会全部落在「找不到这一项」上。
+    LaunchedEffect(queue?.version, queue?.items?.size) {
         // 队列版本变了（含电脑端回推的拖动结果）：本地顺序对齐到真队列，清掉遗留的选择。
         val ids = queue?.items?.map { it.index } ?: emptyList()
         order.clear()
@@ -387,6 +389,24 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
                             },
                         )
                     }
+                    // 队列还没加载完：尾巴上挂一个加载块。
+                    // LazyColumn 只在它真的滚进视口才组合，所以「它出现了」就等于「用户滑到底了」。
+                    if (rows.size < (queue?.length ?: 0)) {
+                        item(key = "__queue_more") {
+                            // 每次这块重新组合（用户又滑到底）就再要一批；vm 侧会挡住重复请求。
+                            LaunchedEffect(Unit) { vm.loadMoreQueue() }
+                            Box(
+                                Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "正在加载后面的歌…",
+                                    color = Color.White.copy(alpha = 0.45f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -400,8 +420,9 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
 private fun queueSubtitle(length: Int, currentIndex: Int, shown: Int): String {
     if (length <= 0) return "队列是空的"
     val position = if (currentIndex >= 0) "正在播放第 ${currentIndex + 1} 首" else "当前这首不在队列里"
+    // 队列分批加载（一次 500 首）：没加载完时把「已加载多少」写出来，并告诉用户往下滑还能加载。
     return if (shown in 1 until length) {
-        "共 $length 首 · $position · 手机上显示前 $shown 首"
+        "共 $length 首 · $position · 已加载 $shown 首，继续下滑加载更多"
     } else {
         "共 $length 首 · $position"
     }

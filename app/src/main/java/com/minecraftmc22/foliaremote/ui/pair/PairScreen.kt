@@ -159,13 +159,15 @@ private fun Tabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     }
 }
 
-/** 解析 fmp://host:port/code；也接受直接扫到 host:port/code 或带其他 scheme 的文本。 */
+/**
+ * 解析配对二维码，三种形态都认：
+ *   - `http://<ip>:<port>/pair#<6 位码>`：模组 1.8.2 起的二维码，系统相机 / 微信扫也能打开落地页；
+ *   - `fmp://<ip>:<port>/<6 位码>`：旧版二维码，也是 App 的深链；
+ *   - 直接扫到 `<ip>:<port>/<6 位码>` 这样的纯文本。
+ */
 private fun parsePairUri(raw: String): Triple<String, Int, String>? = try {
     var text = raw.trim()
-    when {
-        text.startsWith("fmp://", ignoreCase = true) -> text = text.substring(6)
-        text.contains("://") -> text = text.substringAfter("://")
-    }
+    if (text.contains("://")) text = text.substringAfter("://")
     val slash = text.indexOf('/')
     if (slash <= 0) return null
     val hostPort = text.substring(0, slash)
@@ -174,7 +176,14 @@ private fun parsePairUri(raw: String): Triple<String, Int, String>? = try {
     if (colon <= 0) return null
     val host = hostPort.substring(0, colon).trim()
     val port = hostPort.substring(colon + 1).trim().toIntOrNull() ?: return null
-    val code = tail.takeWhile { it.isDigit() }.take(6)
+    // 码可能在路径第一段（fmp / 纯文本），也可能在落地页的 #片段或 ?c= 里。
+    val fromHash = tail.substringAfter('#', "").filter { it.isDigit() }.take(6)
+    val fromQuery = tail.substringAfter("c=", "").takeWhile { it.isDigit() }.take(6)
+    val code = when {
+        fromHash.length == 6 -> fromHash
+        fromQuery.length == 6 -> fromQuery
+        else -> tail.takeWhile { it.isDigit() }.take(6)
+    }
     if (host.isEmpty() || port !in 1..65535 || code.length != 6) return null
     Triple(host, port, code)
 } catch (_: Exception) {

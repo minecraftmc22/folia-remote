@@ -126,6 +126,15 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     private val _queueCovers = MutableStateFlow<Map<String, String>>(emptyMap())
     val queueCovers: StateFlow<Map<String, String>> = _queueCovers.asStateFlow()
 
+    /**
+     * 正在等播放列表的下一批（模组 1.8.2+）。
+     *
+     * 列表滑到底会把加载尾巴反复组合几次，没有这个标记就会在同一位置连发好几个请求；
+     * 等太久（电脑端模组太旧、不会回这一帧）就自己复位，让用户下次滑到底还能再试。
+     */
+    private var queuePagePending = false
+    private var queuePageSentAt = 0L
+
     /** 在线搜索的最近一次结果（「在线搜索」对话框）。 */
     private val _omni = MutableStateFlow<OmniMessage?>(null)
     val omni: StateFlow<OmniMessage?> = _omni.asStateFlow()
@@ -331,7 +340,25 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
             is ServerEvent.Config -> _config.value = event.config
             is ServerEvent.Queue -> {
                 if (event.queue.version != _queue.value?.version) _queueCovers.value = emptyMap()
+                // 来了一份新队列（含翻页后的重推）：之前那个「等下一页」的请求已经没意义了。
+                queuePagePending = false
                 _queue.value = event.queue
+            }
+            is ServerEvent.QueuePage -> {
+                queuePagePending = false
+                val current = _queue.value
+                // version 对不上 = 这一页是上一个队列的，拼进去会让列表错位：丢掉，等下一次全量。
+                if (current != null
+                    && event.page.version == current.version
+                    && event.page.items.isNotEmpty()
+                ) {
+                    val seen = current.items.mapTo(HashSet(current.items.size)) { it.index }
+                    val merged = current.items + event.page.items.filter { it.index !in seen }
+                    _queue.value = current.copy(
+                        items = merged,
+                        length = maxOf(current.length, event.page.length),
+                    )
+                }
             }
             is ServerEvent.QueueCovers -> {
                 if (event.covers.version == _queue.value?.version) {
@@ -466,6 +493,28 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 播放列表的「刷新列表」：要一份新队列，1.5 秒没回音就把连接重建一遍。 */
     fun refreshQueue() = PlaybackEngine.refreshQueue()
+
+    /**
+     * 播放列表滑到已加载的末尾：再要 500 首（模组 1.8.2+）。
+     *
+     * 已经拿全了、或者上一批还没回来就不发——列表尾巴会被反复组合，不挡住就是一片请求。
+     * 电脑端是旧模组（不会回 queuePage）时 4 秒后自动复位，下次滑到底还能再试。
+     */
+    fun loadMoreQueue() {
+        val current = _queue.value ?: return
+        if (queuePagePending) return
+        val shown = current.items.size
+        if (shown <= 0 || shown >= current.length) return
+        queuePagePending = true
+        queuePageSentAt = System.currentTimeMillis()
+        PlaybackEngine.send(CommandMessage(type = "queuePage", offset = shown, limit = QUEUE_PAGE_SIZE))
+        val sentAt = queuePageSentAt
+        viewModelScope.launch {
+            delay(QUEUE_PAGE_TIMEOUT_MS)
+            // 还是同一个请求（期间没收到新页、也没发新的）：说明电脑端没回，放开重试。
+            if (queuePagePending && queuePageSentAt == sentAt) queuePagePending = false
+        }
+    }
 
     /** 把电脑端给的封面地址拼成带 token 的代理 URL（列表缩略图用）。 */
     fun coverProxyUrl(url: String?): String? = PlaybackEngine.coverProxyUrl(url)
@@ -695,5 +744,9 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val TAG = "RemoteViewModel"
+        /** 播放列表一次加载多少首：与电脑端（宿主 getQueue 单次上限）一致，翻页也是这个数。 */
+        private const val QUEUE_PAGE_SIZE = 500
+        /** 等一批队列的超时：旧模组不会回 queuePage，到点放开让用户再滑一次。 */
+        private const val QUEUE_PAGE_TIMEOUT_MS = 4_000L
     }
 }

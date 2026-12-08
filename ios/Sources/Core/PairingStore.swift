@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /** 一台已配对的电脑。token 明文只存本机（电脑端落盘的是 sha256 哈希）。 */
 struct ServerEntry: Codable, Identifiable, Equatable {
@@ -20,6 +21,22 @@ struct IOSSettings: Codable, Equatable {
     var showTranslation: Bool = false
     /** 播放页屏幕常亮（UIApplication.isIdleTimerDisabled，只挂在播放页）。 */
     var keepScreenOn: Bool = true
+}
+
+/** 配对的失败原因：界面直接把 `errorDescription` 显示出来。 */
+enum PairingFailure: LocalizedError {
+    case badAddress
+    case refused(status: Int, error: String?)
+
+    var errorDescription: String? {
+        switch self {
+        case .badAddress:
+            return "地址不合法"
+        case .refused(let status, let error):
+            // 电脑端对错误码有语义：expired（码过期）/ invalid-or-expired-code（码不对）。
+            return "配对失败（\(status)）：\(error ?? "请重试")"
+        }
+    }
 }
 
 /** 本机配对与偏好存 UserDefaults（JSON）。iOS 端不落 Keychain：token 与电脑端设备表对等，泄露面一致。 */
@@ -63,6 +80,49 @@ final class PairingStore: ObservableObject {
 
     func use(_ id: String) {
         settings.activeId = id
+    }
+
+    /**
+     * 配对一台电脑：`POST /api/pair` 换 token → 存进列表并切到它。
+     *
+     * 扫码、局域网、手动输入和外部深链（`fmp://host:port/code`）都走这一条，
+     * 配完 `active` 就指向这台，RootView 的 onChange 会自动把会话接上去。
+     */
+    @discardableResult
+    @MainActor
+    func pair(host: String, port: Int, code: String) async throws -> ServerEntry {
+        guard var components = URLComponents(string: "http://\(host):\(port)/api/pair") else {
+            throw PairingFailure.badAddress
+        }
+        components.queryItems = []
+        guard let url = components.url else { throw PairingFailure.badAddress }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let deviceName = UIDevice.current.name.isEmpty ? "iPhone" : UIDevice.current.name
+        // 顺带报平台与版本：电脑端设备表里配对完就能显示「iOS 17 · App 1.10.10」。
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "code": code,
+            "deviceName": deviceName,
+            "platform": "ios",
+            "osVersion": UIDevice.current.systemVersion,
+            "appVersion": AppInfo.version,
+        ])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let decoded = try? JSONDecoder().decode(PairResponse.self, from: data)
+        guard status == 200, let token = decoded?.token, !token.isEmpty else {
+            throw PairingFailure.refused(status: status, error: decoded?.error)
+        }
+        let entry = ServerEntry(
+            host: host,
+            port: port,
+            token: token,
+            tokenHash: decoded?.tokenHash ?? "",
+            name: host
+        )
+        add(entry)
+        return entry
     }
 
     /** 备注：只改本机的显示名，电脑端设备表里的名字不受影响。 */

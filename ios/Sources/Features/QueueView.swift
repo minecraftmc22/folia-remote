@@ -180,6 +180,21 @@ struct QueueView: View {
             .onDelete(perform: swipeDelete)
             .onMove(perform: canReorder ? move : { _, _ in })
             .deleteDisabled(selecting)
+
+            // 队列分批加载（一次 500 首）：这一行滚进视口就等于用户滑到了已加载的末尾，
+            // 再向电脑端要下一批。拿全了或正在搜索时就不显示。
+            if query.isEmpty && session.queue.count < session.queueLength {
+                HStack {
+                    Spacer()
+                    Text("正在加载后面的歌…")
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.45))
+                    Spacer()
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .onAppear { session.loadMoreQueue() }
+            }
         }
         .listStyle(.plain)
         .environment(\.editMode, $editMode)
