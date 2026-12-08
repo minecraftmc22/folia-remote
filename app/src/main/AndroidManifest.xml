@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 开机后把后台保活闹钟重新排上（AlarmManager 在重启 / 升级后会被清掉）。 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 锁屏后保持 Wi-Fi 全速：系统省电会把长连接掐掉，前台服务也需要这把 Wi-Fi 锁。 -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- 应用内更新：下载完 APK 后拉起系统安装器。仍需用户在本机允许「安装未知应用」。 -->
@@ -17,6 +19,7 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <application
+        android:name=".FoliaRemoteApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -53,6 +56,17 @@
         <receiver
             android:name=".session.MediaActionReceiver"
             android:exported="false" />
+
+        <!-- 后台保活闹钟 / 开机恢复：由系统托管，Doze 期间也能把进程唤醒。 -->
+        <receiver
+            android:name=".session.KeepAliveReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.minecraftmc22.foliaremote.KEEPALIVE" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- 更新包放在 cacheDir/updates，用 FileProvider 以 content:// 交给系统安装器。 -->
         <provider

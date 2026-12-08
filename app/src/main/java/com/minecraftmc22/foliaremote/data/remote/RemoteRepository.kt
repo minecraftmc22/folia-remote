@@ -13,6 +13,7 @@ import com.minecraftmc22.foliaremote.data.protocol.encodeCommand
 import com.minecraftmc22.foliaremote.data.protocol.encodeConfigPatch
 import com.minecraftmc22.foliaremote.data.protocol.parseServerEvent
 import com.minecraftmc22.foliaremote.data.protocol.parseStateMessage
+import com.minecraftmc22.foliaremote.session.ConnectionLog
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.CoroutineScope
@@ -54,11 +55,10 @@ class RemoteRepository(
 ) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
-        // 30 秒而不是 10 秒：OkHttp 的 WebSocket ping 要求按时收到 pong，超时会自己把连接
-        // 判死并回调 onFailure。手机锁屏/进后台时系统会短暂挂起网络，10 秒太容易误判，
-        // 于是「放后台 1-2 分钟就掉线」。保活交给服务端 10 秒的协议 ping + 应用层的
-        // 断线自愈，客户端这边只留一个宽松的兜底心跳。
-        .pingInterval(30, TimeUnit.SECONDS)
+        // 不启用 OkHttp 的自动 ping：它要求按时收到 pong，超时会自己把 WS 判死并回调
+        // onFailure。手机锁屏被系统冻结一阵再恢复时，这个「补判」最容易误杀好连接——
+        // 10 秒、30 秒都躲不过深睡。服务端本来每 10 秒发协议 ping 且不检查 pong，
+        // 连接活不活交给系统、保活闹钟的 HTTP 探活与断线自愈来兜底。
         .build()
 
     private var webSocket: WebSocket? = null
@@ -201,6 +201,7 @@ class RemoteRepository(
                 backoffMs = 1000L
                 _lastError.value = null
                 lastMessageAtMs = System.currentTimeMillis()
+                ConnectionLog.log("WS 建立", "$host:$port")
                 onConnection(ConnectionState.Connected(host, port))
                 fetchSnapshot()
             }
@@ -212,6 +213,7 @@ class RemoteRepository(
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 if (generation != connectionGeneration) return
                 Log.w(TAG, "ws failure", t)
+                ConnectionLog.log("WS 断开", "onFailure ${t.javaClass.simpleName}: ${t.message}")
                 if (webSocket === ws) webSocket = null
                 if (!manualStop) {
                     _lastError.value = t.message ?: "连接失败"
@@ -221,6 +223,7 @@ class RemoteRepository(
             }
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                 if (generation != connectionGeneration) return
+                ConnectionLog.log("WS 断开", "onClosed code=$code $reason")
                 if (webSocket === ws) webSocket = null
                 if (!manualStop) {
                     onConnection(ConnectionState.Disconnected)
@@ -257,9 +260,15 @@ class RemoteRepository(
         val request = Request.Builder().url("$baseUrl/api/snapshot?token=$token").build()
         try {
             client.newCall(request).execute().use { response ->
-                if (response.isSuccessful) response.body?.string() else null
+                if (response.isSuccessful) response.body?.string()
+                else {
+                    ConnectionLog.log("HTTP 探活", "HTTP ${response.code}")
+                    null
+                }
             }
         } catch (e: Exception) {
+            // 异常类型很关键：UnknownHost / ENETUNREACH / timeout 分别对应不同的省电症状。
+            ConnectionLog.log("HTTP 探活", "${e.javaClass.simpleName}: ${e.message}")
             null
         }
     }

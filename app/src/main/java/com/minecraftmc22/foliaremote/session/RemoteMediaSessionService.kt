@@ -35,6 +35,13 @@ class RemoteMediaSessionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        ConnectionLog.init(this)
+        ConnectionLog.log("服务启动", "")
+        // 进程被系统杀掉后 START_STICKY 可能只拉起服务：这时候也要把单例和配对读回来，
+        // 否则通知还在、连接却永远回不来，只有打开 App 才恢复。
+        PlaybackEngine.ensure(applicationContext)
+        PlaybackEngine.restoreFromStorage()
+        KeepAliveScheduler.schedule(applicationContext)
         createChannel()
         // 部分唤醒锁：遥控在后台（锁屏、灭屏）也要持续收电脑端的状态帧来刷新通知/锁屏卡片。
         // 没有它，Doze / 厂商省电会冻结网络收帧，通知就永远停在后台前那一刻的状态。
@@ -63,6 +70,7 @@ class RemoteMediaSessionService : Service() {
         // 动态注册（不受 Android 8+ 隐式广播限制），随服务生命周期注销。
         wakeReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                ConnectionLog.log("系统唤醒", intent.action.orEmpty())
                 PlaybackEngine.onWake()
             }
         }
@@ -153,6 +161,7 @@ class RemoteMediaSessionService : Service() {
     }
 
     override fun onDestroy() {
+        ConnectionLog.log("服务销毁", "")
         try {
             wakeReceiver?.let { unregisterReceiver(it) }
         } catch (_: Exception) { /* 没注册过或已注销 */ }
@@ -200,8 +209,14 @@ class RemoteMediaSessionService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, RemoteMediaSessionService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
-            else context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+                else context.startService(intent)
+            } catch (e: Exception) {
+                // Android 12+ 从后台启动前台服务可能被拒（进程被闹钟拉起时）。
+                // 连接照常建立，通知等用户下次开 App 再补；绝不能让这个异常打断进程自恢复。
+                ConnectionLog.log("服务启动受限", "${e.javaClass.simpleName}: ${e.message}")
+            }
         }
 
         /**

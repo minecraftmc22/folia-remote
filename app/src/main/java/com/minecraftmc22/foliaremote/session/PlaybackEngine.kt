@@ -9,6 +9,7 @@ import androidx.core.graphics.drawable.toBitmap
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.minecraftmc22.foliaremote.data.local.ServerEntry
+import com.minecraftmc22.foliaremote.data.local.SettingsStore
 import com.minecraftmc22.foliaremote.data.protocol.CommandMessage
 import com.minecraftmc22.foliaremote.data.protocol.DEFAULT_ACCENT
 import com.minecraftmc22.foliaremote.data.protocol.LineDto
@@ -28,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -75,6 +77,8 @@ object PlaybackEngine {
 
     private lateinit var app: Application
     private var initialized = false
+    /** 当前连接目标：进程自恢复时用来判断「已经连着同一台」就不重复建连。 */
+    private var activeServer: ServerEntry? = null
 
     lateinit var repository: RemoteRepository
         private set
@@ -100,6 +104,9 @@ object PlaybackEngine {
     /** 上次后台自愈重连的时间，防止看门狗每 200ms 都去撞一次连接。 */
     private var lastHealAtMs = 0L
 
+    /** 进入 Connecting 的时刻：系统掐网时 onOpen / onFailure 都可能不来，得自己超时重来。 */
+    private var connectingSinceMs = 0L
+
     /** ViewModel 附加的事件观察者：引擎只消费播放相关事件，其余原样转发给它。 */
     @Volatile
     private var eventSink: ((ServerEvent) -> Unit)? = null
@@ -107,14 +114,26 @@ object PlaybackEngine {
     /** 初始化（幂等）。要最先调：之后 repository / 命令桥才可用。 */
     fun ensure(context: Context) {
         if (initialized) return
+        ConnectionLog.init(context)
         app = context.applicationContext as Application
         repository = RemoteRepository(
             scope = scope,
             onEvent = ::onEvent,
-            onConnection = { state -> _snapshot.value = _snapshot.value.copy(connection = state) },
+            onConnection = { state ->
+                _snapshot.value = _snapshot.value.copy(connection = state)
+                connectingSinceMs = if (state is ConnectionState.Connecting) System.currentTimeMillis() else 0L
+                val label = when (state) {
+                    is ConnectionState.Connected -> "已连接 ${state.host}:${state.port}"
+                    is ConnectionState.Connecting -> "连接中"
+                    is ConnectionState.Error -> "失败：${state.message}"
+                    ConnectionState.Disconnected -> "已断开"
+                }
+                ConnectionLog.log("连接状态", label)
+            },
         )
         // 媒体按钮（通知/锁屏）命令直接进引擎：ViewModel 回收后通知按钮依然能用。
         RemoteMediaSessionService.commandHandler = { type, value -> sendCommand(type, value) }
+        ConnectionLog.log("引擎初始化", "")
         startTicker()
         initialized = true
     }
@@ -133,25 +152,68 @@ object PlaybackEngine {
 
     /** 连一台电脑：重置播放快照 → 配置并连 → 起前台服务。 */
     fun connectTo(server: ServerEntry) {
+        activeServer = server
+        ConnectionLog.log("连接目标", server.displayName)
         _snapshot.value = Snapshot(connection = ConnectionState.Connecting)
         currentCoverUrl = null
         loadedCoverKey = null
         coverJob?.cancel()
         repository.configure(server.host, server.port, server.token, server.deviceName)
         repository.connect()
+        KeepAliveScheduler.schedule(app)
         RemoteMediaSessionService.start(app)
+    }
+
+    /**
+     * 进程被系统杀掉又拉起后，从本机设置读回上次用的电脑并接上。
+     *
+     * 这是 1.10.2 重构漏掉的一环：单例虽然不再随 Activity 生死，但它的初始化入口
+     * 还挂在 ViewModel 上。前台服务靠 START_STICKY 重启时单例是全新的空壳，token 没读回来，
+     * 连接只能等用户重新打开 App 才恢复。现在由 Application / Service 在进程启动时调这里。
+     */
+    fun restoreFromStorage() {
+        if (!initialized) return
+        scope.launch(Dispatchers.IO) {
+            val server = SettingsStore(app).settings.first().active
+            if (server != null && server.token.isNotBlank()) {
+                ConnectionLog.log("进程自恢复", "读回 ${server.displayName}")
+                restore(server)
+            } else {
+                ConnectionLog.log("进程自恢复", "本机没有已配对的电脑，停止保活")
+                KeepAliveScheduler.cancel(app)
+            }
+        }
+    }
+
+    /** 幂等恢复：已经连着同一台（或正在连）就别再重建，避免 Application 和 ViewModel 打架。 */
+    @Synchronized
+    fun restore(server: ServerEntry) {
+        if (!initialized) return
+        val current = activeServer
+        if (current?.id == server.id && current.token == server.token) {
+            when (_snapshot.value.connection) {
+                is ConnectionState.Connected, is ConnectionState.Connecting -> return
+                else -> Unit
+            }
+        }
+        connectTo(server)
     }
 
     /** 用户主动断开（取消全部配对）：这才允许把连接与通知一起收掉。 */
     fun disconnect() {
+        activeServer = null
+        ConnectionLog.log("用户断开", "停止保活闹钟")
         repository.disconnect()
         _snapshot.value = Snapshot()
+        KeepAliveScheduler.cancel(app)
         RemoteMediaSessionService.stop(app)
     }
 
     /** 只重置快照（撤销配对且没有备用电脑时用），连接由调用方自己安排。 */
     fun reset() {
+        activeServer = null
         _snapshot.value = Snapshot()
+        KeepAliveScheduler.cancel(app)
     }
 
     /**
@@ -364,8 +426,16 @@ object PlaybackEngine {
                                 repository.connect()
                             }
                         }
-                        // Connecting 要留给建连一点时间，别在启动那一下就把它打断重来。
-                        is ConnectionState.Connecting -> Unit
+                        // 建连要留一点时间，但系统掐网时 onOpen / onFailure 可能都不来，
+                        // 卡在 Connecting 就再也不会自愈了：超时的强制重来。
+                        is ConnectionState.Connecting -> {
+                            if (connectingSinceMs > 0 && now - connectingSinceMs >= CONNECTING_TIMEOUT_MS) {
+                                lastHealAtMs = now
+                                connectingSinceMs = 0L
+                                ConnectionLog.log("看门狗", "建连卡住，强制重连")
+                                repository.forceReconnect()
+                            }
+                        }
                         else -> {
                             // Error / Disconnected：HTTP 探活，网络一通就无条件重连。
                             lastHealAtMs = now
@@ -385,10 +455,73 @@ object PlaybackEngine {
         if (probeJob?.isActive == true) return
         probeJob = scope.launch {
             if (repository.isManuallyStopped()) return@launch
-            val text = repository.fetchSnapshotText() ?: return@launch
+            val text = repository.fetchSnapshotText()
+            if (text == null) {
+                ConnectionLog.log("看门狗探活", "HTTP 失败")
+                return@launch
+            }
+            ConnectionLog.log("看门狗探活", "HTTP 成功")
             parseStateMessage(text)?.let { onEvent(ServerEvent.Playback(it)) }
             if (_snapshot.value.connection !is ConnectionState.Connected) {
                 repository.forceReconnect()
+            }
+        }
+    }
+
+    /**
+     * 保活闹钟响铃：唯一不依赖「本进程还在跑」的自愈入口。
+     *
+     * 先无条件拉一次 HTTP 快照把通知 / 锁屏刷到最新——即使 WS 被系统掐死且一时连不回来，
+     * 状态也不会冻结；再按连接状态决定是重建半死连接还是无条件重连。
+     */
+    fun onKeepAlive(done: (() -> Unit)? = null) {
+        if (!initialized) {
+            done?.invoke()
+            return
+        }
+        if (!repository.hasTarget() || repository.isManuallyStopped()) {
+            ConnectionLog.log("保活闹钟", "未配对或已手动断开，取消闹钟")
+            KeepAliveScheduler.cancel(app)
+            done?.invoke()
+            return
+        }
+        val state = _snapshot.value.connection
+        val staleSec = (System.currentTimeMillis() - repository.lastMessageAtMs) / 1000
+        ConnectionLog.log("保活闹钟", "conn=${state.javaClass.simpleName} 距上次收帧=${staleSec}s")
+        scope.launch {
+            try {
+                val text = repository.fetchSnapshotText()
+                if (text != null) {
+                    parseStateMessage(text)?.let { onEvent(ServerEvent.Playback(it)) }
+                    ConnectionLog.log("快照探活", "成功 ${text.length}B")
+                } else {
+                    ConnectionLog.log("快照探活", "失败（网络不可达 / 服务端未响应）")
+                }
+                when (_snapshot.value.connection) {
+                    is ConnectionState.Connected -> {
+                        // 连着但收不到帧：静默重建，别让通知停在旧歌上。
+                        if (System.currentTimeMillis() - repository.lastMessageAtMs >= STALE_THRESHOLD_MS) {
+                            ConnectionLog.log("保活自愈", "连着但半死，重建 WS")
+                            repository.connect()
+                        }
+                    }
+                    is ConnectionState.Connecting -> {
+                        if (connectingSinceMs > 0 &&
+                            System.currentTimeMillis() - connectingSinceMs >= CONNECTING_TIMEOUT_MS
+                        ) {
+                            ConnectionLog.log("保活自愈", "建连卡住，强制重连")
+                            repository.forceReconnect()
+                        }
+                    }
+                    else -> {
+                        ConnectionLog.log("保活自愈", "断线，无条件重连")
+                        repository.forceReconnect()
+                    }
+                }
+            } catch (e: Exception) {
+                ConnectionLog.log("保活异常", e.message.orEmpty())
+            } finally {
+                done?.invoke()
             }
         }
     }
@@ -412,6 +545,9 @@ object PlaybackEngine {
 
     /** 看门狗重连的最小间隔：网络真断了也得给重连留够失败的余地。 */
     private const val HEAL_INTERVAL_MS = 10_000L
+
+    /** Connecting 卡住多久就强制重来：系统掐网时 WS 可能既不 open 也不失败。 */
+    private const val CONNECTING_TIMEOUT_MS = 20_000L
 
     private const val TAG = "PlaybackEngine"
 }

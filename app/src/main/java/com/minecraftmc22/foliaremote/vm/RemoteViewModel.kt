@@ -187,7 +187,9 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
             val stored = settings.settings.first()
             _app.value = stored
             stored.active?.let { server ->
-                if (server.token.isNotBlank()) PlaybackEngine.connectTo(server)
+                // 幂等：Application / 前台服务可能已经在进程启动时把这台连回来了，
+                // 别在 Activity 重建时又断开重连一次。
+                if (server.token.isNotBlank()) PlaybackEngine.restore(server)
             }
             // 设置读出来之后再查更新：放在这里才不会因为「默认值是开、用户其实关了」而误查。
             if (stored.autoCheckUpdate) checkForUpdate(manual = false)

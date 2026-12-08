@@ -1,6 +1,10 @@
 package com.minecraftmc22.foliaremote.ui.settings
 
 import com.minecraftmc22.foliaremote.ui.theme.LocalAccent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -45,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.minecraftmc22.foliaremote.BuildConfig
 import com.minecraftmc22.foliaremote.data.local.ServerEntry
 import com.minecraftmc22.foliaremote.data.remote.ConnectionState
+import com.minecraftmc22.foliaremote.session.ConnectionLog
 import com.minecraftmc22.foliaremote.vm.RemoteViewModel
 import kotlinx.coroutines.launch
 
@@ -126,6 +132,8 @@ fun SettingsScreen(
     val update by vm.update.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var pendingDelete by remember { mutableStateOf<ServerEntry?>(null) }
+    var showDiag by remember { mutableStateOf(false) }
+    var diagText by remember { mutableStateOf("") }
 
     SettingsScaffold(
         title = "设置",
@@ -294,6 +302,28 @@ fun SettingsScreen(
             }
         }
 
+        // 连接诊断：后台又掉线时，用户直接把这份记录复制出来，能看清是进程被杀、
+        // 保活闹钟没响，还是 HTTP 探活根本不通，不用再猜。
+        SettingsCard {
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    diagText = ConnectionLog.read()
+                    showDiag = true
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("连接诊断", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "后台掉线时打开这里并复制记录：能看到进程是否被杀、保活闹钟有没有响、探活是否成功",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text("查看", color = Color(0xFF9CC4FF), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+
         SectionLabel("歌词")
         SettingsCard {
             Row(
@@ -403,6 +433,36 @@ fun SettingsScreen(
                 }) { Text("取消配对") }
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("留着") } },
+        )
+    }
+
+    if (showDiag) {
+        val diagContext = androidx.compose.ui.platform.LocalContext.current
+        AlertDialog(
+            onDismissRequest = { showDiag = false },
+            title = { Text("连接诊断") },
+            text = {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                    Text(
+                        diagText.ifBlank { "暂无记录" },
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clipboard = diagContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Folia 连接诊断", diagText))
+                    Toast.makeText(diagContext, "已复制", Toast.LENGTH_SHORT).show()
+                }) { Text("复制") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    ConnectionLog.clear()
+                    diagText = ""
+                }) { Text("清空") }
+            },
         )
     }
 }

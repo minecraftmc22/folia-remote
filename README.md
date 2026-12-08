@@ -84,7 +84,27 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 
 > Android 用 `v*` tag，iOS 用 `ios-v*` tag，两条线各自独立发版；两端应用内更新各查各的。
 
-- **1.10.3**（Android 后台断连根治）：修**锁屏 / 放后台 1-2 分钟就断连**——电脑端面板
+- **1.10.4**（Android 后台断连·真正根因）：前两版都没打中的根因——`PlaybackEngine`
+  虽然是进程级单例，但**初始化入口 `ensure()` 只写在 ViewModel 里**，工程没有自定义
+  Application。锁屏后系统（尤其国产 ROM，即使开了「忽略电池优化」）把进程杀掉，
+  `START_STICKY` 只重启前台服务，单例却是全新的空壳：repository 没建、token 没从
+  本机设置读回来，连接永远回不来，只有重新打开 App 建 ViewModel 才恢复。
+  之前加的 Wi-Fi 锁 / 心跳 / HTTP 探活 / 看门狗全都以「进程还活着」为前提。现在：
+  - 新增 `FoliaRemoteApp`（Application）+ 服务 `onCreate` 双入口，进程一被拉起就
+    `ensure()` 并从 DataStore **读回上次配对的电脑**连上（幂等，不与 ViewModel 打架）；
+    后台启动前台服务被系统拒绝时只记日志，不打断自恢复。
+  - 新增**系统托管的保活闹钟**（`setAndAllowWhileIdle`，60 秒，开机 / 升级后自动恢复）：
+    Doze 冻结进程时协程 ticker、指数退避重连、动态广播全都停摆，只有 AlarmManager 还能
+    把进程唤醒；每次响铃无条件拉一次 HTTP 快照刷新通知 / 锁屏，并按状态重建或强连 WS。
+  - **彻底关掉 OkHttp 自动 ping**：它要求按时收 pong，后台冻结再恢复时最容易把好连接误杀
+    （10 秒、30 秒都躲不过深睡）；服务端本来每 10 秒发协议 ping 且不检查 pong。
+  - `Connecting` 卡死（`onOpen` / `onFailure` 都不来）20 秒强制重连。
+  - 设置 → 后台新增**「连接诊断」**：落盘记录进程启动 / 服务生死 / WS 断开原因 /
+    探活结果 / 闹钟触发，可一键复制。万一还掉线，把这份记录发来即可定位是进程被杀、
+    闹钟没响还是网络不通。
+  纯 Android 端改动，模组与 iOS 无改动。
+
+- **1.10.3**（Android 后台断连第一轮修复）：修**锁屏 / 放后台 1-2 分钟就断连**——电脑端面板
   显示设备已离线，必须重新打开 App 才能恢复。成因是三层叠加：锁屏后 Wi-Fi 进省电模式掐断
   长连接；OkHttp 的 10 秒 WebSocket 心跳在后台被系统短暂挂起时收不到 pong，会自己把连接
   判死；而断线后只靠指数退避协程重连，后台省电把它挂住就永远连不回来。
