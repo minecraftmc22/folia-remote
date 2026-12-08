@@ -134,6 +134,7 @@ fun SettingsScreen(
     var pendingDelete by remember { mutableStateOf<ServerEntry?>(null) }
     var showDiag by remember { mutableStateOf(false) }
     var diagText by remember { mutableStateOf("") }
+    var showKeepAliveHelp by remember { mutableStateOf(false) }
 
     SettingsScaffold(
         title = "设置",
@@ -302,6 +303,25 @@ fun SettingsScreen(
             }
         }
 
+        // 后台常驻教程：国产 ROM（ColorOS / HyperOS / OriginOS…）除了电池白名单，
+        // 还有自启动、关联启动、睡眠待机优化、后台任务锁定几道坎，逐条引导用户关掉。
+        SettingsCard {
+            Row(
+                Modifier.fillMaxWidth().clickable { showKeepAliveHelp = true },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("后台常驻保护教程", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "锁屏后仍被系统杀进程 / 断连接？照这五步把后台权限放开（以一加 ColorOS 17 为例）",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text("查看", color = Color(0xFF9CC4FF), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+
         // 连接诊断：后台又掉线时，用户直接把这份记录复制出来，能看清是进程被杀、
         // 保活闹钟没响，还是 HTTP 探活根本不通，不用再猜。
         SettingsCard {
@@ -465,7 +485,84 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (showKeepAliveHelp) {
+        val helpContext = androidx.compose.ui.platform.LocalContext.current
+        AlertDialog(
+            onDismissRequest = { showKeepAliveHelp = false },
+            title = { Text("后台常驻保护") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text(
+                        "本教程以「一加 ColorOS 17」为例，其他手机系统可借鉴——" +
+                            "去「设置 → 电池 / 应用管理 / 自启动」里找同类开关即可。",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    KEEP_ALIVE_STEPS.forEachIndexed { index, step ->
+                        Row(Modifier.padding(vertical = 6.dp)) {
+                            Text(
+                                "${index + 1}.",
+                                color = LocalAccent.current,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(end = 8.dp),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    step.first,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    step.second,
+                                    color = Color.White.copy(alpha = 0.68f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "做完这五步，锁屏、划掉后台卡片后连接仍能保持。" +
+                            "其中「自启动 / 关联启动」和「睡眠待机优化」最容易漏。",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showKeepAliveHelp = false }) { Text("知道了") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val text = buildString {
+                        appendLine("Folia 遥控 · 后台常驻保护（以一加 ColorOS 17 为例）")
+                        KEEP_ALIVE_STEPS.forEachIndexed { i, step ->
+                            appendLine()
+                            appendLine("第${i + 1}步 ${step.first}")
+                            appendLine(step.second)
+                        }
+                    }
+                    val clipboard = helpContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Folia 后台常驻保护", text))
+                    Toast.makeText(helpContext, "已复制", Toast.LENGTH_SHORT).show()
+                }) { Text("复制步骤") }
+            },
+        )
+    }
 }
+
+/** 后台常驻教程的五个步骤：标题 + 具体路径。以 ColorOS 17 的菜单名为准。 */
+private val KEEP_ALIVE_STEPS = listOf(
+    "忽略电池优化" to "点上一行「忽略电池优化」，在系统弹窗里选「允许」，把 Folia 遥控加入白名单。",
+    "允许后台行为" to "设置 → 应用 → 应用管理 → Folia 遥控 → 耗电管理 → 选「完全允许后台行为」。",
+    "启动管理" to "设置 → 应用 → 自启动 → Folia 远控 → 启用；返回 → 关联启动 → Folia 远控 → 启用。",
+    "睡眠待机优化" to "设置 → 电池 → 省电设置 → 睡眠待机优化 → 关闭（开着时长时间不亮屏会冻结后台）。",
+    "后台任务加锁" to "打开多任务（最近任务）→ 应用卡片顶部中间菜单键 → 锁定，防止一键清理把后台划掉。",
+)
 
 private fun connectionLabel(connection: ConnectionState): String = when (connection) {
     is ConnectionState.Connected -> "已连接"
