@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import Combine
 import SwiftUI
 
@@ -37,6 +38,11 @@ final class RemoteSession: ObservableObject {
     @Published var accentColor: Color = Color(red: 0.494, green: 0.886, blue: 0.659)
     /** 电脑端撤销了这台设备：界面据此清配对回配对页，而不是停在报错上。 */
     @Published var wasRevoked: Bool = false
+    /**
+     * 电脑端在面板上点了「断开连接」（模组 1.8.1+）：配对还在，但这次不自动重连——
+     * 等用户在「我的电脑」里点「连接」。
+     */
+    @Published var wasDisconnectedByHost: Bool = false
 
     /** 当前这首是否被喜欢（模组 1.7.0+）。nil = 电脑端没说（旧模组），界面不显示红心。 */
     @Published var liked: Bool?
@@ -63,12 +69,19 @@ final class RemoteSession: ObservableObject {
         disconnectTaskOnly()
         server = entry
         wasRevoked = false
+        wasDisconnectedByHost = false
         connection = .connecting
         guard var components = URLComponents(string: "ws://\(entry.host):\(entry.port)/") else {
             connection = .failed("地址不合法：\(entry.address)")
             return
         }
-        components.queryItems = [URLQueryItem(name: "token", value: entry.token)]
+        // 平台 / 系统版本 / App 版本：电脑端面板上直接显示（模组 1.8.1+ 才认，旧模组忽略）。
+        components.queryItems = [
+            URLQueryItem(name: "token", value: entry.token),
+            URLQueryItem(name: "pl", value: "ios"),
+            URLQueryItem(name: "os", value: UIDevice.current.systemVersion),
+            URLQueryItem(name: "pv", value: AppInfo.version),
+        ]
         guard let url = components.url else {
             connection = .failed("地址不合法：\(entry.address)")
             return
@@ -122,7 +135,7 @@ final class RemoteSession: ObservableObject {
 
     /** 断线重连：3 秒后回连同一台，直到用户切走或被撤销。 */
     private func scheduleReconnect() {
-        guard let entry = server, !wasRevoked else { return }
+        guard let entry = server, !wasRevoked, !wasDisconnectedByHost else { return }
         reconnectItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             if let entry = self?.server { self?.connect(to: entry) }
@@ -216,6 +229,10 @@ final class RemoteSession: ObservableObject {
             }
         case "revoked":
             wasRevoked = true
+            disconnect()
+        case "disconnected":
+            // 电脑端只是把本机请下线，配对还在：不自动重连，等用户手动点「连接」。
+            wasDisconnectedByHost = true
             disconnect()
         default:
             break

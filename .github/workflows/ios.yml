@@ -72,7 +72,7 @@ jobs:
         run: |
           set -e
           # 说明按「## 这一版（x.y.z）」分节，App 里只显示本机版本之后的那几节。
-          NOTES=$(printf '## 这一版（%s）\n- **主页右上角加「刷新」**（对齐 Android）：立刻重连一次，电脑端会补发状态 / 配置 / 队列，连接看着还在却不动时点一下就好\n- **播放列表刷新更快生效**：刷新按钮除了要一份新队列，1.5 秒没回音会自动判定连接半死并重连；队列为空时页面上也有「刷新列表」按钮\n- iOS 客户端 %s：未签名 IPA；已装本 App 的用户可在 设置 → 检查更新 里用 TrollStore 一键安装（自动覆盖、保留数据），Sideloadly / AltStore / Xcode 用户照旧侧载本 IPA\n- 协议与电脑端模组 v1.6.4+ 对齐；电脑端面板导航栏需要模组 1.8.0\n' "$VERSION" "$VERSION")
+          NOTES=$(printf '## 这一版（%s）\n- 设置 → 我的电脑：「切换」改为「连接」，当前已连接的显示「断开」，每行多一个备注按钮；备注只改本机显示名\n- 连接与配对时上报平台 / 系统版本 / App 版本，电脑端「已配对设备」里能直接看到「iOS 17 · App %s」\n- 电脑端断开本机（保留配对）时，App 停在未连接、不会自动重连，点「连接」即可恢复\n- iOS 客户端 %s：未签名 IPA；已装本 App 的用户可在 设置 → 检查更新 里用 TrollStore 一键安装（自动覆盖、保留数据），Sideloadly / AltStore / Xcode 用户照旧侧载本 IPA\n- 建议搭配电脑端模组 v1.8.1\n' "$VERSION" "$VERSION" "$VERSION")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "$IPA" --repo "$GITHUB_REPOSITORY" --clobber
           else

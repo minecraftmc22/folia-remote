@@ -377,6 +377,11 @@ sealed interface ServerEvent {
     data class Omni(val omni: OmniMessage) : ServerEvent
     data class LyricStyles(val styles: LyricStylesMessage) : ServerEvent
     data class Revoked(val reason: String) : ServerEvent
+    /**
+     * 电脑端把本机「请下线」了（模组 1.8.1+ 面板上的「断开连接」）：
+     * 配对还在，但这次不该自动重连——等用户在设置里点「连接」。
+     */
+    data class Disconnected(val reason: String) : ServerEvent
     data object Unknown : ServerEvent
 }
 
@@ -413,6 +418,8 @@ fun parseServerEvent(text: String): ServerEvent = try {
         // 电脑端歌词样式（模组 1.7.0+）。
         "lyricStyles" -> ServerEvent.LyricStyles(RemoteJson.decodeFromString<LyricStylesMessage>(text))
         "revoked" -> ServerEvent.Revoked((root["reason"] as? JsonPrimitive)?.contentOrNull ?: "revoked")
+        // 电脑端主动断开（保留配对）：手机停在未连接，等用户手动点「连接」。
+        "disconnected" -> ServerEvent.Disconnected((root["reason"] as? JsonPrimitive)?.contentOrNull ?: "by-host")
         else -> {
             val message = parseStateMessage(text)
             if (message == null) ServerEvent.Unknown else ServerEvent.Playback(message)

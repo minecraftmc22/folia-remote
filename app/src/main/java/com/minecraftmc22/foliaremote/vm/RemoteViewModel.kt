@@ -304,6 +304,21 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         _window.value = WindowExtras()
     }
 
+    /**
+     * 断开「当前这台」，但保留配对与备注（设置页点「断开」）。
+     *
+     * 与 [removeServer] 的区别：那个会删本地记录并通知电脑端删设备，得重新扫码；
+     * 这个只是停连接、收通知，设置页那台电脑会变成「连接」，点一下就回来。
+     */
+    fun disconnectActive() {
+        PlaybackEngine.disconnect()
+        _config.value = null
+        _queue.value = null
+        _queueCovers.value = emptyMap()
+        _window.value = WindowExtras()
+        _notice.value = AppNotice("已断开连接，点「连接」可重新连上")
+    }
+
     fun clearNotice() {
         _notice.value = null
     }
@@ -330,6 +345,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
                 alwaysOnTop = event.window.alwaysOnTop,
             )
             is ServerEvent.Revoked -> onRevoked(event.reason)
+            is ServerEvent.Disconnected -> onHostDisconnected()
             is ServerEvent.Omni -> _omni.value = event.omni
             is ServerEvent.LyricStyles -> _lyricStyles.value = event.styles
             ServerEvent.Unknown -> Unit
@@ -337,8 +353,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 电脑端把本机从设备表里删掉了：清掉这台电脑的配对，回配对页。 */
-    private fun onRevoked(reason: String) {
+    /** 电脑端把本机从设备表里删掉了：清掉这台电脑的配对，回配对页。 */    private fun onRevoked(reason: String) {
         val active = _app.value.active ?: return
         viewModelScope.launch(Dispatchers.Main) {
             val current = _app.value
@@ -354,6 +369,23 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
             PlaybackEngine.reset()
             val fallback = rest.firstOrNull()
             if (fallback != null) connectTo(fallback)
+        }
+    }
+
+    /**
+     * 电脑端在面板上点了「断开连接」（模组 1.8.1+）：配对还在，只是把本机请下线。
+     *
+     * 这里要停得干净——不然仓库层的退避重连、保活闹钟、看门狗会在几秒内又把它连回来，
+     * 用户在电脑端点多少次都一样。断开后设置页那台电脑显示「连接」，点一下就回来。
+     */
+    private fun onHostDisconnected() {
+        viewModelScope.launch(Dispatchers.Main) {
+            PlaybackEngine.disconnect()
+            _config.value = null
+            _queue.value = null
+            _queueCovers.value = emptyMap()
+            _window.value = WindowExtras()
+            _notice.value = AppNotice("电脑端断开了这台设备，可在设置 → 我的电脑里重新连接")
         }
     }
 

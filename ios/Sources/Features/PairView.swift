@@ -217,7 +217,14 @@ struct PairView: View {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let deviceName = UIDevice.current.name.isEmpty ? "iPhone" : UIDevice.current.name
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["code": code, "deviceName": deviceName])
+        // 顺带报平台与版本：电脑端设备表里配对完就能显示「iOS 17 · App 1.10.9」。
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "code": code,
+            "deviceName": deviceName,
+            "platform": "ios",
+            "osVersion": UIDevice.current.systemVersion,
+            "appVersion": AppInfo.version,
+        ])
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0

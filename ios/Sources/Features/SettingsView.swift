@@ -13,6 +13,9 @@ struct SettingsView: View {
     @State private var showRemoveAlert = false
     @State private var showAddPair = false
     @State private var showEditor = false
+    /** 正在改备注的那台电脑；非 nil 时弹备注编辑页。 */
+    @State private var noteTarget: ServerEntry?
+    @State private var noteText = ""
     @ObservedObject private var updater = UpdateManager.shared
 
     var body: some View {
@@ -128,6 +131,9 @@ struct SettingsView: View {
             .sheet(isPresented: $showAddPair) {
                 PairView(store: store, session: session)
             }
+            .sheet(item: $noteTarget) { entry in
+                noteEditor(entry)
+            }
             // 添加或删掉电脑后回主界面（新电脑立即连接、删除后不再停在空列表上）。
             .onChange(of: store.settings.servers.count) { _ in dismiss() }
             .alert("取消配对", isPresented: $showRemoveAlert) {
@@ -175,6 +181,8 @@ struct SettingsView: View {
 
     private func serverRow(_ entry: ServerEntry) -> some View {
         let active = entry.id == store.settings.activeId
+        let connected = active && session.connection == .connected
+        let connecting = active && session.connection == .connecting
         return Card {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
@@ -186,9 +194,32 @@ struct SettingsView: View {
                     Text(entry.address).font(.footnote).foregroundStyle(.white.opacity(0.5))
                 }
                 Spacer()
-                if !active {
-                    Button("切换") { store.use(entry.id) }.buttonStyle(.bordered)
+                // 当前这台按连接状态换按钮：连着给「断开」，正在连给不可点的提示，其余都是「连接」。
+                if connected {
+                    Button("断开") {
+                        session.disconnect()
+                    }
+                    .buttonStyle(.bordered)
+                } else if connecting {
+                    Button("连接中…") {}
+                        .buttonStyle(.bordered)
+                        .disabled(true)
+                } else {
+                    Button("连接") {
+                        store.use(entry.id)
+                        // store.use 只有在 activeId 变了才会触发 RootView 重连；
+                        // 同一台断开后再连，得自己叫一次。
+                        session.connect(to: entry)
+                    }
+                    .buttonStyle(.bordered)
                 }
+                Button {
+                    noteText = entry.name
+                    noteTarget = entry
+                } label: {
+                    Image(systemName: "square.and.pencil").foregroundStyle(.white.opacity(0.65))
+                }
+                .buttonStyle(.borderless)
                 Button {
                     pendingRemove = entry
                     showRemoveAlert = true
@@ -198,6 +229,44 @@ struct SettingsView: View {
                 .buttonStyle(.borderless)
             }
         }
+    }
+
+    /** 备注编辑：只改本机的显示名，电脑端设备表里的名字不动。 */
+    private func noteEditor(_ entry: ServerEntry) -> some View {
+        NavigationView {
+            ScreenScaffold(title: "备注", subtitle: entry.address) {
+                Card {
+                    Text("只改这台手机上的显示名；电脑端设备列表里仍是它自己的名字。")
+                        .font(.caption).foregroundStyle(.white.opacity(0.5))
+                    TextField("比如「客厅平板」", text: $noteText)
+                        .textFieldStyle(.roundedBorder)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                }
+                Card {
+                    Button {
+                        store.rename(entry.id, name: noteText)
+                        noteTarget = nil
+                    } label: {
+                        Text("保存").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(session.accentColor)
+                    Button {
+                        noteTarget = nil
+                    } label: {
+                        Text("取消").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("关闭") { noteTarget = nil }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 
     private func toggleRow(title: String, detail: String, isOn: Binding<Bool>) -> some View {

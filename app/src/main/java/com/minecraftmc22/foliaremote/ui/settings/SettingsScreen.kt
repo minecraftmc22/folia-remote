@@ -26,11 +26,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -135,6 +137,8 @@ fun SettingsScreen(
     var showDiag by remember { mutableStateOf(false) }
     var diagText by remember { mutableStateOf("") }
     var showKeepAliveHelp by remember { mutableStateOf(false) }
+    var noteTarget by remember { mutableStateOf<ServerEntry?>(null) }
+    var noteText by remember { mutableStateOf("") }
 
     SettingsScaffold(
         title = "设置",
@@ -193,8 +197,31 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                        if (!active) {
-                            TextButton(onClick = { vm.useServer(server.id) }) { Text("切换") }
+                        // 当前这台按连接状态换按钮：连着给「断开」，正在连给个不可点的提示，
+                        // 其余（含自己断开过的）都是「连接」。
+                        when {
+                            active && ui.connection is ConnectionState.Connected -> {
+                                TextButton(onClick = { vm.disconnectActive() }) {
+                                    Text("断开", color = Color.White.copy(alpha = 0.72f))
+                                }
+                            }
+                            active && ui.connection is ConnectionState.Connecting -> {
+                                TextButton(onClick = {}, enabled = false) { Text("连接中…") }
+                            }
+                            else -> {
+                                TextButton(onClick = { vm.useServer(server.id) }) { Text("连接") }
+                            }
+                        }
+                        IconButton(onClick = {
+                            noteTarget = server
+                            noteText = server.name
+                        }) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                "备注",
+                                tint = Color.White.copy(alpha = 0.6f),
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                         IconButton(onClick = { pendingDelete = server }) {
                             Icon(
@@ -434,6 +461,41 @@ fun SettingsScreen(
             }
         }
         Spacer(Modifier.height(24.dp))
+    }
+
+    // 备注：只改本机的显示名，电脑端设备表里的名字不受影响。
+    noteTarget?.let { server ->
+        AlertDialog(
+            onDismissRequest = { noteTarget = null },
+            title = { Text("备注") },
+            text = {
+                Column {
+                    Text(
+                        "只改这台手机上的显示名（${server.address}）；电脑端设备列表里仍是它自己的名字。",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = { noteText = it.take(40) },
+                        singleLine = true,
+                        label = { Text("比如「客厅平板」") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = noteTarget
+                    if (target != null) vm.renameServer(target.id, noteText)
+                    noteTarget = null
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { noteTarget = null }) { Text("取消") }
+            },
+        )
     }
 
     pendingDelete?.let { server ->

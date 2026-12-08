@@ -1,6 +1,8 @@
 package com.minecraftmc22.foliaremote.data.remote
 
+import android.net.Uri
 import android.util.Log
+import com.minecraftmc22.foliaremote.BuildConfig
 import com.minecraftmc22.foliaremote.data.local.ServerEntry
 import com.minecraftmc22.foliaremote.data.protocol.CommandMessage
 import com.minecraftmc22.foliaremote.data.protocol.ConfigPatch
@@ -96,13 +98,29 @@ class RemoteRepository(
     /** 带 token 的 URL，WebSocket 走 /ws?token=。 */
     private val baseUrl: String get() = "http://$host:$port"
 
-    private fun wsUrl(): String = "$baseUrl/ws?token=$token"
+    /**
+     * 手机身份：平台 / 系统版本 / App 版本。
+     *
+     * 电脑端面板上「这台设备是什么系统、App 哪个版本」就靠这几个参数（模组 1.8.1+ 才认）。
+     * 旧模组会忽略多出来的查询参数，不影响连接。
+     */
+    private fun deviceQuery(): String = buildString {
+        append("pl=android")
+        append("&os=").append(Uri.encode(android.os.Build.VERSION.RELEASE.orEmpty()))
+        append("&pv=").append(Uri.encode(BuildConfig.VERSION_NAME))
+    }
+
+    private fun wsUrl(): String = "$baseUrl/ws?token=$token&${deviceQuery()}"
 
     /** 第一步配对：POST /api/pair {code, deviceName} → token。 */
     suspend fun pair(host: String, port: Int, code: String, deviceName: String): PairResponse = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
             put("code", code)
             put("deviceName", deviceName)
+            // 配对时也把版本报上去：面板上不用等第一次 WS 连接就能看到。
+            put("platform", "android")
+            put("osVersion", android.os.Build.VERSION.RELEASE.orEmpty())
+            put("appVersion", BuildConfig.VERSION_NAME)
         }.toString().toRequestBody("application/json".toMediaType())
         val request = Request.Builder()
             .url("http://$host:$port/api/pair")

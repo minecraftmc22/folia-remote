@@ -65,6 +65,14 @@ final class PairingStore: ObservableObject {
         settings.activeId = id
     }
 
+    /** 备注：只改本机的显示名，电脑端设备表里的名字不受影响。 */
+    func rename(_ id: String, name: String) {
+        guard let index = settings.servers.firstIndex(where: { $0.id == id }) else { return }
+        var list = settings.servers
+        list[index].name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        settings.servers = list
+    }
+
     /** 手机主动删电脑：先调 /api/unpair（电脑设备表同步删），成功与否都从本机列表里去掉。 */
     func remove(_ entry: ServerEntry, session: RemoteSession?) {
         if entry.id == settings.activeId {
