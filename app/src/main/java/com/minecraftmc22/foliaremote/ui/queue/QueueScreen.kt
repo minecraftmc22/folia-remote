@@ -101,6 +101,13 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<Int>()) }
     var showSearchSheet by remember { mutableStateOf(false) }
+    // 「刷新列表」点下去后短暂置位：副标题换成「正在刷新列表…」，也顺便挡住连点。
+    var refreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(refreshing) {
+        if (!refreshing) return@LaunchedEffect
+        delay(1_200)
+        refreshing = false
+    }
 
     val rows = queue?.items.orEmpty()
     // 拖动排序只在「没搜索、没多选」时启用：搜索过滤 / 多选下的 index 映射不是真队列顺序，拖了会错位。
@@ -228,8 +235,9 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text("播放列表", color = Color.White, style = MaterialTheme.typography.titleLarge)
                     Text(
-                        queueSubtitle(queue?.length ?: 0, queue?.currentIndex ?: -1, queue?.items?.size ?: 0),
-                        color = Color.White.copy(alpha = 0.55f),
+                        if (refreshing) "正在刷新列表…"
+                        else queueSubtitle(queue?.length ?: 0, queue?.currentIndex ?: -1, queue?.items?.size ?: 0),
+                        color = if (refreshing) LocalAccent.current else Color.White.copy(alpha = 0.55f),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -248,8 +256,18 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
                 IconButton(onClick = { showSearchSheet = true }) {
                     Icon(Icons.Filled.Add, "添加歌曲", tint = Color.White.copy(alpha = 0.8f))
                 }
-                IconButton(onClick = { vm.requestQueue() }) {
-                    Icon(Icons.Filled.Refresh, "刷新", tint = Color.White.copy(alpha = 0.8f))
+                // 刷新列表：要一份新队列；1.5 秒没回音说明连接半死，引擎会顺手重建 WS。
+                IconButton(
+                    onClick = {
+                        if (refreshing) return@IconButton
+                        refreshing = true
+                        vm.refreshQueue()
+                    },
+                ) {
+                    Icon(
+                        Icons.Filled.Refresh, "刷新列表",
+                        tint = if (refreshing) LocalAccent.current else Color.White.copy(alpha = 0.8f),
+                    )
                 }
             }
 
@@ -308,13 +326,26 @@ fun QueueScreen(vm: RemoteViewModel, onBack: () -> Unit) {
 
             when {
                 queue == null -> Hint("正在读取队列…")
-                rows.isEmpty() -> Hint(
-                    when (queue?.queueKind) {
-                        "stage" -> "电脑端在用外部播放器，队列读不到"
-                        "unavailable" -> "电脑端模组版本较旧（需要 1.6.1+），读不到播放列表"
-                        else -> "队列是空的"
-                    },
-                )
+                rows.isEmpty() -> Column(
+                    Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        when (queue?.queueKind) {
+                            "stage" -> "电脑端在用外部播放器，队列读不到"
+                            "unavailable" -> "电脑端模组版本较旧（需要 1.6.1+），读不到播放列表"
+                            else -> "队列是空的"
+                        },
+                        color = Color.White.copy(alpha = 0.55f),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = {
+                        refreshing = true
+                        vm.refreshQueue()
+                    }) { Text(if (refreshing) "正在刷新…" else "刷新列表", color = Color(0xFF9CC4FF)) }
+                }
                 displayRows.isEmpty() -> Hint("没有匹配「$query」的歌")
                 else -> LazyColumn(
                     state = listState,

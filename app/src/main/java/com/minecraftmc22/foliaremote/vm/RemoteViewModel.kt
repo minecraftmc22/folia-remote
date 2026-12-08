@@ -425,6 +425,16 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackEngine.send(CommandMessage(type = "queue"))
     }
 
+    /**
+     * 「刷新」：立刻重建一次远程连接并补一份快照。
+     *
+     * 用在「状态看着不动了」的时候：WS 半死时看门狗要等 15 秒，用户点一下就不用等。
+     */
+    fun refreshConnection() = PlaybackEngine.refreshConnection()
+
+    /** 播放列表的「刷新列表」：要一份新队列，1.5 秒没回音就把连接重建一遍。 */
+    fun refreshQueue() = PlaybackEngine.refreshQueue()
+
     /** 把电脑端给的封面地址拼成带 token 的代理 URL（列表缩略图用）。 */
     fun coverProxyUrl(url: String?): String? = PlaybackEngine.coverProxyUrl(url)
 

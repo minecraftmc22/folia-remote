@@ -543,6 +543,40 @@ object PlaybackEngine {
         }
     }
 
+    /**
+     * 手动「刷新远程连接」：先用 HTTP 拉一份快照把界面救活，再强制重建 WebSocket。
+     *
+     * 和看门狗的分工：WS 半死（看着连着、收不到帧）时看门狗要等 15 秒才动手；
+     * 用户主动点刷新，就把这一套立刻做一遍，不用干等。
+     */
+    fun refreshConnection() {
+        if (!initialized || !repository.hasTarget() || repository.isManuallyStopped()) return
+        ConnectionLog.log("手动刷新", "刷新远程连接")
+        scope.launch {
+            val text = repository.fetchSnapshotText()
+            if (text != null) parseStateMessage(text)?.let { onEvent(it) }
+            repository.forceReconnect()
+        }
+    }
+
+    /**
+     * 手动刷新播放队列：先要一份新队列；1.5 秒还没等到新版本，说明连接半死，
+     * 直接重建 WebSocket（重连后电脑端会自己补发 queue）。
+     */
+    fun refreshQueue() {
+        if (!initialized || !repository.hasTarget() || repository.isManuallyStopped()) return
+        ConnectionLog.log("手动刷新", "刷新播放队列")
+        val before = _queue.value?.version
+        sendCommand("queue")
+        scope.launch {
+            delay(QUEUE_REFRESH_WAIT_MS)
+            if (_queue.value?.version == before) {
+                ConnectionLog.log("手动刷新", "队列没等到新版本，重建 WS")
+                repository.forceReconnect()
+            }
+        }
+    }
+
     /** 屏幕点亮 / 解锁 / 网络变化：立刻做一次自愈检查，不必等下一个 tick。 */
     fun onWake() {
         if (!initialized || !repository.hasTarget() || repository.isManuallyStopped()) return
@@ -568,6 +602,9 @@ object PlaybackEngine {
 
     /** 帧间隔超过这个值就写一条诊断：正常是 1Hz 进度包，20 秒空档只可能是冻结或断网。 */
     private const val FRAME_GAP_LOG_MS = 20_000L
+
+    /** 手动刷新队列等多久没回音就判定连接半死、重建 WS。 */
+    private const val QUEUE_REFRESH_WAIT_MS = 1_500L
 
     private const val TAG = "PlaybackEngine"
 }

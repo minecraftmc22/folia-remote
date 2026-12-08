@@ -81,6 +81,25 @@ final class RemoteSession: ObservableObject {
         NowPlayingManager.shared.activate(session: self)
     }
 
+    /// 手动「刷新远程连接」：立刻重连一次。
+    ///
+    /// 电脑端在新连接建立后会补发 state / config / queue，所以这一下等于「重新拉一遍全量」。
+    /// 连接看着还在、状态却停住（半死 socket）时，比等 3 秒的自动重连干脆。
+    func refresh() {
+        guard let entry = server else { return }
+        connect(to: entry)
+    }
+
+    /// 手动刷新队列：要一份新队列；1.5 秒没等到新版本，说明连接半死，直接重连。
+    func refreshQueue() {
+        let before = queueVersion
+        send(.queue)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if queueVersion == before { refresh() }
+        }
+    }
+
     func disconnect() {
         reconnectItem?.cancel()
         reconnectItem = nil

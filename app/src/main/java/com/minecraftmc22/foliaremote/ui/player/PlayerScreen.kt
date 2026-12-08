@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
@@ -268,6 +269,7 @@ private fun PortraitContent(
             state.connection, backdrop, compact = false,
             onOpenSettings = onOpenSettings,
             onToggleOrientation = onToggleOrientation,
+            onRefresh = { vm.refreshConnection() },
         )
         SwipeableTrack(
             vm = vm,
@@ -307,7 +309,10 @@ private fun LandscapeContent(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
-            TopBar(state.connection, backdrop, compact = true, onOpenSettings = null)
+            TopBar(
+                state.connection, backdrop, compact = true, onOpenSettings = null,
+                onRefresh = { vm.refreshConnection() },
+            )
             Spacer(Modifier.height(6.dp))
             // 中间剩余高度：封面边长 = min(栏宽, 剩余高度 - 标题/歌手占位)，矮屏也不会溢出。
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -407,6 +412,7 @@ private fun TopBar(
     compact: Boolean,
     onOpenSettings: (() -> Unit)?,
     onToggleOrientation: (() -> Unit)? = null,
+    onRefresh: () -> Unit = {},
 ) {
     Row(
         Modifier.fillMaxWidth(),
@@ -415,6 +421,19 @@ private fun TopBar(
     ) {
         ConnectionBadge(connection, backdrop, compact)
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // 「刷新远程连接」：状态看着不动（半死 socket）时点一下，立刻拉快照 + 重建 WS，
+            // 不用等后台看门狗那 15 秒。
+            IconButton(
+                onClick = onRefresh,
+                modifier = if (compact) Modifier.size(34.dp) else Modifier,
+            ) {
+                Icon(
+                    Icons.Filled.Refresh,
+                    contentDescription = "刷新远程连接",
+                    tint = Color.White.copy(alpha = 0.75f),
+                    modifier = Modifier.size(if (compact) 20.dp else 22.dp),
+                )
+            }
             // 竖屏右上角的「横屏」按钮：手机横过来还不转的话（锁了竖转），点一下直接进横屏布局。
             if (onToggleOrientation != null) {
                 IconButton(

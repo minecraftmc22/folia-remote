@@ -14,6 +14,8 @@ struct QueueView: View {
     @State private var selecting = false
     @State private var selected: Set<Int> = []
     @State private var showOnlineSearch = false
+    /// 「刷新列表」按下后的短暂状态：图标染强调色，同时挡住连点。
+    @State private var refreshingQueue = false
 
     init(session: RemoteSession) {
         self.session = session
@@ -24,6 +26,17 @@ struct QueueView: View {
 
     /** 多选 / 编辑模式下 index 映射会乱，拖动与点击行为只在普通模式下生效。 */
     private var canReorder: Bool { query.isEmpty && !selecting }
+
+    /// 「刷新列表」：要一份新队列；1.5 秒没回音由 session 自己重连并补发。
+    private func refreshQueueList() {
+        guard !refreshingQueue else { return }
+        refreshingQueue = true
+        session.refreshQueue()
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            refreshingQueue = false
+        }
+    }
 
     private var displayQueue: [QueueItem] {
         if query.isEmpty { return session.queue }
@@ -47,6 +60,11 @@ struct QueueView: View {
                     if session.queue.isEmpty {
                         Spacer()
                         Text(queueHint).font(.footnote).foregroundStyle(.white.opacity(0.5))
+                        Button(refreshingQueue ? "正在刷新…" : "刷新列表") {
+                            refreshQueueList()
+                        }
+                        .font(.footnote)
+                        .padding(.top, 6)
                         Spacer()
                     } else if displayQueue.isEmpty {
                         Spacer()
@@ -102,9 +120,10 @@ struct QueueView: View {
                             .foregroundStyle(canReorder ? session.accentColor : Color.white.opacity(0.3))
                     }
                     Button {
-                        session.send(.queue)
+                        refreshQueueList()
                     } label: {
-                        Image(systemName: "arrow.clockwise").foregroundStyle(Color.white.opacity(0.8))
+                        Image(systemName: "arrow.clockwise")
+                            .foregroundStyle(refreshingQueue ? session.accentColor : Color.white.opacity(0.8))
                     }
                 }
             }

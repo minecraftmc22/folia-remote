@@ -86,6 +86,7 @@ struct HomeView: View {
             VStack(spacing: 14) {
                 HStack {
                     Spacer()
+                    refreshButton
                     orientationButton(target: .portrait)
                 }
                 cover
@@ -161,11 +162,26 @@ struct HomeView: View {
     }
 
     private var statusLine: some View {
-        HStack {
+        HStack(spacing: 8) {
             ConnectionBadge(session: session, server: server, store: store)
             Spacer()
+            refreshButton
             orientationButton(target: .landscape)
         }
+    }
+
+    /// 右上角「刷新远程连接」：状态停住时点一下，立刻重连并让电脑端补发全部状态。
+    private var refreshButton: some View {
+        Button {
+            session.refresh()
+        } label: {
+            Image(systemName: "arrow.clockwise")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.white.opacity(0.75))
+                .padding(6)
+                .background(Color.white.opacity(0.08), in: Circle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var cover: some View {
