@@ -54,13 +54,31 @@ struct UpdateSheet: View {
                 }
 
                 if !info.notes.isEmpty {
-                    SectionLabel("更新日志")
+                    SectionLabel(noteSectionLabel)
                     Card {
                         ScrollView {
-                            Text(cleanNotes(info.notes))
-                                .font(.footnote)
-                                .foregroundStyle(.white.opacity(0.75))
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 10) {
+                                if noteSections.isEmpty {
+                                    // 解析不出小节（说明格式变了）就原样铺出来，别给空白。
+                                    Text(cleanNotes(info.notes))
+                                        .font(.footnote)
+                                        .foregroundStyle(.white.opacity(0.75))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                } else {
+                                    ForEach(noteSections, id: \.version) { section in
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text("v\(section.version)")
+                                                .font(.caption)
+                                                .fontWeight(.semibold)
+                                                .foregroundColor(accent)
+                                            Text(cleanNotes(section.body))
+                                                .font(.footnote)
+                                                .foregroundStyle(.white.opacity(0.75))
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                    }
+                                }
+                            }
                         }
                         .frame(maxHeight: 260)
                     }
@@ -85,5 +103,72 @@ struct UpdateSheet: View {
         raw.replacingOccurrences(of: "**", with: "")
             .replacingOccurrences(of: "`", with: "")
             .replacingOccurrences(of: #"^\s*#+\s*"#, with: "", options: .regularExpression)
+    }
+
+    // MARK: - 只显示「当前版本 → 新版本」之间的日志
+
+    /// Release 说明里的一节：标题带的版本号 + 正文。
+    private struct NotesSection {
+        let version: String
+        let body: String
+    }
+
+    private static let headingPattern = #"^\s{0,3}#{1,6}\s+"#
+    private static let versionPattern = #"\d+\.\d+\.\d+"#
+
+    /// 比本机新、且不高于目标版本的那几节，按版本从旧到新排。
+    ///
+    /// Release 说明是逐版累加的（最新一条里还留着旧版本段落），全铺出来等于让用户
+    /// 从几个月前读起。这里按标题切节、抓标题里的版本号再筛。
+    private var noteSections: [NotesSection] {
+        let current = updater.currentVersion
+        var unique: [NotesSection] = []
+        for section in Self.splitNotes(info.notes) {
+            guard UpdateManager.compareVersions(section.version, current) > 0,
+                  !unique.contains(where: { $0.version == section.version }) else { continue }
+            unique.append(section)
+        }
+        return unique.sorted {
+            UpdateManager.compareVersions($0.version, $1.version) < 0
+        }
+    }
+
+    private var noteSectionLabel: String {
+        let sections = noteSections
+        guard sections.count > 1, let first = sections.first, let last = sections.last else {
+            return "更新日志"
+        }
+        return "更新日志 · \(first.version) → \(last.version)"
+    }
+
+    /// 按 Markdown 标题切节；标题里没有 x.y.z 的段落（安装说明、页脚）丢掉。
+    private static func splitNotes(_ raw: String) -> [NotesSection] {
+        var result: [NotesSection] = []
+        var heading: String?
+        var lines: [String] = []
+
+        func flush() {
+            guard let title = heading else { return }
+            if let range = title.range(of: versionPattern, options: .regularExpression) {
+                let body = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                result.append(NotesSection(version: String(title[range]), body: body))
+            }
+            lines.removeAll()
+        }
+
+        for line in raw.components(separatedBy: .newlines) {
+            if line.range(of: headingPattern, options: .regularExpression) != nil {
+                flush()
+                heading = line.replacingOccurrences(
+                    of: headingPattern,
+                    with: "",
+                    options: .regularExpression,
+                )
+            } else if heading != nil {
+                lines.append(line)
+            }
+        }
+        flush()
+        return result
     }
 }

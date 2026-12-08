@@ -19,11 +19,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.minecraftmc22.foliaremote.data.update.UpdateChecker
 import com.minecraftmc22.foliaremote.vm.UpdateState
 
 /**
@@ -42,6 +44,17 @@ fun UpdateDialog(
     val info = state.info ?: return
     val downloading = state.downloading
     val failed = state.error != null
+
+    // Release 说明是一路累加下来的，最新那条里还留着旧版本的段落。
+    // 只挑「比当前版本新」的几节，按版本从旧到新排——用户读的是一段升级路径。
+    val sections = remember(info.notes, state.currentVersion) {
+        notesSince(info.notes, state.currentVersion)
+    }
+    val notesLabel = if (sections.size > 1) {
+        "更新日志 · ${sections.first().version} → ${sections.last().version}"
+    } else {
+        "更新日志"
+    }
 
     AlertDialog(
         // 下载中不让点外面关掉：进度和已下载的那几十兆就白费了。
@@ -87,7 +100,7 @@ fun UpdateDialog(
         text = {
             Column {
                 Text(
-                    "更新日志",
+                    notesLabel,
                     color = Color.White.copy(alpha = 0.55f),
                     style = MaterialTheme.typography.labelMedium,
                 )
@@ -99,11 +112,30 @@ fun UpdateDialog(
                         .heightIn(max = 260.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    Text(
-                        text = prettyNotes(info.notes),
-                        color = Color.White.copy(alpha = 0.82f),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    if (sections.isEmpty()) {
+                        // 解析不出小节（说明格式变了）就原样铺出来，宁可全显示也别给空白。
+                        Text(
+                            text = prettyNotes(info.notes),
+                            color = Color.White.copy(alpha = 0.82f),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else {
+                        sections.forEachIndexed { index, section ->
+                            if (index > 0) Spacer(Modifier.height(12.dp))
+                            Text(
+                                "v${section.version}",
+                                color = Color(0xFF9CC4FF),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = prettyNotes(section.body),
+                                color = Color.White.copy(alpha = 0.82f),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                 }
 
                 if (downloading) {
@@ -183,4 +215,54 @@ private fun prettyNotes(raw: String): String {
         }
         .replace(Regex("\n{3,}"), "\n\n")
         .trim()
+}
+
+/** Release 说明里的一节：标题带的版本号 + 正文。 */
+private data class NotesSection(val version: String, val body: String)
+
+/** `## 这一版（1.10.6）`、`## 1.10.5（需搭配模组 1.7.3）` 都取标题里第一个 x.y.z。 */
+private val VERSION_IN_HEADING = Regex("""\d+\.\d+\.\d+""")
+
+/** Markdown 标题行：最多 3 个前导空格 + 1~6 个 # + 空格。 */
+private val HEADING_LINE = Regex("""^\s{0,3}#{1,6}\s+""")
+
+/**
+ * 切出「比当前版本新」的更新日志小节。
+ *
+ * Release 说明是逐版累加的：最新那一条里既有 1.10.6，也还留着 1.10.5、1.10.4……
+ * 全铺出来等于让用户从几个月前的改动读起。这里按 `##` 标题切节、抓标题里的版本号，
+ * 只留 current < v 的段落，再按版本从旧到新排——读起来是一段升级路径。
+ *
+ * 标题里没版本号的段落（安装说明、页脚之类）直接丢掉；一节都挑不出来时返回空列表，
+ * 调用方退回显示全文，免得格式一变就只剩空白。
+ */
+private fun notesSince(raw: String, current: String): List<NotesSection> {
+    val sections = mutableListOf<NotesSection>()
+    var heading: String? = null
+    val buffer = StringBuilder()
+
+    fun flush() {
+        val title = heading ?: return
+        val version = VERSION_IN_HEADING.find(title)?.value
+        if (version != null) sections += NotesSection(version, buffer.toString().trim())
+        buffer.setLength(0)
+    }
+
+    for (line in raw.lineSequence()) {
+        if (HEADING_LINE.containsMatchIn(line)) {
+            flush()
+            heading = line.replace(HEADING_LINE, "").trim()
+        } else if (heading != null) {
+            buffer.append(line).append('\n')
+        }
+    }
+    flush()
+
+    return sections
+        .filter { UpdateChecker.compareVersions(it.version, current) > 0 }
+        .distinctBy { it.version }
+        .sortedWith(object : Comparator<NotesSection> {
+            override fun compare(a: NotesSection, b: NotesSection): Int =
+                UpdateChecker.compareVersions(a.version, b.version)
+        })
 }

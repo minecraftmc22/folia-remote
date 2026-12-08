@@ -71,10 +71,12 @@ jobs:
           VERSION: ${{ steps.package.outputs.version }}
         run: |
           set -e
+          # 说明按「## 这一版（x.y.z）」分节，App 里只显示本机版本之后的那几节。
+          NOTES=$(printf '## 这一版（%s）\n- 更新弹窗只显示「当前版本 → 新版本」之间的日志：按 Release 说明里的 ## 标题切节、抓标题版本号，只留比本机新的段落，按版本从旧到新排\n- iOS 客户端 %s：未签名 IPA；已装本 App 的用户可在 设置 → 检查更新 里用 TrollStore 一键安装（自动覆盖、保留数据），Sideloadly / AltStore / Xcode 用户照旧侧载本 IPA\n- 协议与电脑端模组 v1.6.4+ 对齐\n' "$VERSION" "$VERSION")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "$IPA" --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" "$IPA" --repo "$GITHUB_REPOSITORY" \
               --title "Folia 遥控 iOS ${VERSION}" \
-              --notes "iOS 客户端 ${VERSION}：未签名 IPA；已装本 App 的用户可直接在 设置 → 检查更新 里用 TrollStore 一键安装新版本（自动覆盖、保留数据），Sideloadly / AltStore / Xcode 用户照旧侧载本 IPA。协议与电脑端模组 v1.6.4+ 对齐。"
+              --notes "$NOTES"
           fi
