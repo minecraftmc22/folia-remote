@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 「忽略电池优化」：设置页里用户主动申请，避免 Doze 把后台的遥控长连接掐断。 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 保活闹钟用精确闹钟：厂商 ROM 会把宽松闹钟合并延后一倍以上。未授权时自动退回宽松闹钟。 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 

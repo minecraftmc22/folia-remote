@@ -107,6 +107,8 @@ object PlaybackEngine {
     /** 进入 Connecting 的时刻：系统掐网时 onOpen / onFailure 都可能不来，得自己超时重来。 */
     private var connectingSinceMs = 0L
 
+    /** 上一帧到达的时间：用来记录「收帧空档」，区分「进程被冻结」和「网络断了」。 */
+    private var lastFrameAtMs = 0L
     /** ViewModel 附加的事件观察者：引擎只消费播放相关事件，其余原样转发给它。 */
     @Volatile
     private var eventSink: ((ServerEvent) -> Unit)? = null
@@ -256,6 +258,7 @@ object PlaybackEngine {
     // ------------------------------------------------------------------ 事件
 
     private fun onEvent(event: ServerEvent) {
+        noteFrameGap()
         when (event) {
             is ServerEvent.Playback -> onState(event.message)
             is ServerEvent.Theme -> onTheme(event.theme)
@@ -266,6 +269,20 @@ object PlaybackEngine {
                 eventSink?.invoke(event)
             }
             else -> eventSink?.invoke(event)
+        }
+    }
+
+    /**
+     * 记录帧间隔。电脑端播放中会以 1Hz 发进度包，正常情况下不会有长空档；
+     * 突然出现几十秒空档，要么进程被系统冻结（闹钟能救回来），要么网络真的断了（要重连）。
+     * 只写诊断日志，不参与任何判定。
+     */
+    private fun noteFrameGap() {
+        val now = System.currentTimeMillis()
+        val prev = lastFrameAtMs
+        lastFrameAtMs = now
+        if (prev > 0 && now - prev >= FRAME_GAP_LOG_MS) {
+            ConnectionLog.log("收帧空档", "距上一帧 ${(now - prev) / 1000} 秒")
         }
     }
 
@@ -548,6 +565,9 @@ object PlaybackEngine {
 
     /** Connecting 卡住多久就强制重来：系统掐网时 WS 可能既不 open 也不失败。 */
     private const val CONNECTING_TIMEOUT_MS = 20_000L
+
+    /** 帧间隔超过这个值就写一条诊断：正常是 1Hz 进度包，20 秒空档只可能是冻结或断网。 */
+    private const val FRAME_GAP_LOG_MS = 20_000L
 
     private const val TAG = "PlaybackEngine"
 }

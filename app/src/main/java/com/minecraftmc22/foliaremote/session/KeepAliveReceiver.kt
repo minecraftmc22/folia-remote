@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 
 /**
@@ -25,18 +26,29 @@ object KeepAliveScheduler {
 
     fun schedule(context: Context) {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val triggerAt = SystemClock.elapsedRealtime() + INTERVAL_MS
+        val pi = pendingIntent(context)
         try {
-            // setAndAllowWhileIdle 不需要 SCHEDULE_EXACT_ALARM 权限，Doze 期间仍会触发；
-            // 同一个 PendingIntent + UPDATE_CURRENT，重复调度只会覆盖不会堆一串闹钟。
-            manager.setAndAllowWhileIdle(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + INTERVAL_MS,
-                pendingIntent(context),
-            )
+            // 能用精确闹钟就用精确的：宽松闹钟在厂商 ROM 上会被合并延后（实测 60 秒拖成 118 秒），
+            // 精确闹钟能把这个自愈窗口压回一分钟左右。Android 12 起精确闹钟要 SCHEDULE_EXACT_ALARM
+            // 授权，没给就退回宽松闹钟——保活可以慢一点，但不能因为没权限就干脆不排。
+            if (canScheduleExact(manager)) {
+                manager.setExactAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi,
+                )
+            } else {
+                manager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi,
+                )
+            }
         } catch (e: Exception) {
             ConnectionLog.log("保活闹钟", "调度失败：${e.message}")
         }
     }
+
+    /** Android 12 起精确闹钟需要授权；更低版本默认允许。 */
+    private fun canScheduleExact(manager: AlarmManager): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) manager.canScheduleExactAlarms() else true
 
     fun cancel(context: Context) {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
