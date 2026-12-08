@@ -554,24 +554,24 @@ object PlaybackEngine {
         ConnectionLog.log("手动刷新", "刷新远程连接")
         scope.launch {
             val text = repository.fetchSnapshotText()
-            if (text != null) parseStateMessage(text)?.let { onEvent(it) }
+            if (text != null) parseStateMessage(text)?.let { onEvent(ServerEvent.Playback(it)) }
             repository.forceReconnect()
         }
     }
 
     /**
-     * 手动刷新播放队列：先要一份新队列；1.5 秒还没等到新版本，说明连接半死，
+     * 手动刷新播放队列：先要一份新队列；1.5 秒内一帧都没收到，说明连接半死，
      * 直接重建 WebSocket（重连后电脑端会自己补发 queue）。
      */
     fun refreshQueue() {
         if (!initialized || !repository.hasTarget() || repository.isManuallyStopped()) return
         ConnectionLog.log("手动刷新", "刷新播放队列")
-        val before = _queue.value?.version
+        val before = repository.lastMessageAtMs
         sendCommand("queue")
         scope.launch {
             delay(QUEUE_REFRESH_WAIT_MS)
-            if (_queue.value?.version == before) {
-                ConnectionLog.log("手动刷新", "队列没等到新版本，重建 WS")
+            if (repository.lastMessageAtMs == before) {
+                ConnectionLog.log("手动刷新", "队列没回音，重建 WS")
                 repository.forceReconnect()
             }
         }
