@@ -5,9 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -16,6 +19,7 @@ import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import com.minecraftmc22.foliaremote.MainActivity
 import com.minecraftmc22.foliaremote.R
@@ -41,6 +45,33 @@ class RemoteMediaSessionService : Service() {
                 setReferenceCounted(false)
                 acquire(WAKE_LOCK_TIMEOUT_MS)
             }
+        // Wi-Fi 锁：锁屏后系统会放 Wi-Fi 进省电模式，长连接常在 1-2 分钟后被掐断。
+        // 与上面的 CPU 唤醒锁配套：一个保 CPU 不睡，一个保 Wi-Fi 不降速。
+        @Suppress("DEPRECATION")
+        val wifiMode = if (Build.VERSION.SDK_INT >= 34) {
+            WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        } else {
+            WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        }
+        wifiLock = getSystemService(WifiManager::class.java)
+            ?.createWifiLock(wifiMode, "$TAG:wifi")
+            ?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        // 亮屏 / 解锁 / 网络变化时立刻做一次自愈检查：用户不用打开 App，连接就能自己回来。
+        // 动态注册（不受 Android 8+ 隐式广播限制），随服务生命周期注销。
+        wakeReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                PlaybackEngine.onWake()
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction("android.net.conn.CONNECTIVITY_CHANGE")
+        }
+        ContextCompat.registerReceiver(this, wakeReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         if (session == null) {
             session = MediaSessionCompat(this, TAG).apply {
                 setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS)
@@ -123,6 +154,14 @@ class RemoteMediaSessionService : Service() {
 
     override fun onDestroy() {
         try {
+            wakeReceiver?.let { unregisterReceiver(it) }
+        } catch (_: Exception) { /* 没注册过或已注销 */ }
+        wakeReceiver = null
+        try {
+            wifiLock?.release()
+        } catch (_: Exception) { /* 已经释放过 */ }
+        wifiLock = null
+        try {
             wakeLock?.release()
         } catch (_: Exception) { /* 已经释放过 */ }
         wakeLock = null
@@ -133,6 +172,8 @@ class RemoteMediaSessionService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var wakeReceiver: BroadcastReceiver? = null
 
     companion object {
         private const val TAG = "FoliaRemoteMedia"

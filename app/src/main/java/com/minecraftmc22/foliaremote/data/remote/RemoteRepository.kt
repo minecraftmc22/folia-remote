@@ -54,7 +54,11 @@ class RemoteRepository(
 ) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
-        .pingInterval(10, TimeUnit.SECONDS)
+        // 30 秒而不是 10 秒：OkHttp 的 WebSocket ping 要求按时收到 pong，超时会自己把连接
+        // 判死并回调 onFailure。手机锁屏/进后台时系统会短暂挂起网络，10 秒太容易误判，
+        // 于是「放后台 1-2 分钟就掉线」。保活交给服务端 10 秒的协议 ping + 应用层的
+        // 断线自愈，客户端这边只留一个宽松的兜底心跳。
+        .pingInterval(30, TimeUnit.SECONDS)
         .build()
 
     private var webSocket: WebSocket? = null
@@ -152,6 +156,26 @@ class RemoteRepository(
         openOnce()
     }
 
+    /** 是否已配置好目标：后台自愈别去撞一个「未配对」的空连接。 */
+    fun hasTarget(): Boolean = token.isNotBlank() && host.isNotBlank()
+
+    /** 用户主动断开了：看门狗这时候别再做任何网络动作，否则会把已停用的遥控又连回来。 */
+    fun isManuallyStopped(): Boolean = manualStop
+
+    /**
+     * 看门狗的无条件重连：重置退避、取消待执行的退避任务，立刻建连。
+     *
+     * 和 [scheduleReconnect] 不同——那是「等一会儿再试」，后台省电可能把那个协程一直挂着；
+     * 这里是 ticker / 亮屏广播醒来后主动补一刀，网络一恢复就立刻连回，不用用户打开 App。
+     */
+    fun forceReconnect() {
+        if (manualStop || !hasTarget()) return
+        reconnectJob?.cancel()
+        reconnectJob = null
+        backoffMs = 1000L
+        connect()
+    }
+
     /** 断线后安排一次重连。 */
     private fun scheduleReconnect() {
         if (manualStop) return
@@ -219,6 +243,24 @@ class RemoteRepository(
             } catch (e: Exception) {
                 Log.w(TAG, "snapshot fetch failed", e)
             }
+        }
+    }
+
+    /**
+     * 后台探活：走 HTTP 拉一次全量快照，成功返回正文，失败返回 null。
+     *
+     * WS 断了不代表网络不通——系统省电常常只掐长连接。HTTP 能通就说明现在可以重连了；
+     * 正文还能顺手喂给状态机刷新通知，不用等 WS 建好再拉一次。
+     */
+    suspend fun fetchSnapshotText(): String? = withContext(Dispatchers.IO) {
+        if (!hasTarget()) return@withContext null
+        val request = Request.Builder().url("$baseUrl/api/snapshot?token=$token").build()
+        try {
+            client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) response.body?.string() else null
+            }
+        } catch (e: Exception) {
+            null
         }
     }
 

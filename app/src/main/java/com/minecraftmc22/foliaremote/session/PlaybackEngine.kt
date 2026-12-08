@@ -17,6 +17,7 @@ import com.minecraftmc22.foliaremote.data.protocol.ServerEvent
 import com.minecraftmc22.foliaremote.data.protocol.SongDto
 import com.minecraftmc22.foliaremote.data.protocol.ThemeMessage
 import com.minecraftmc22.foliaremote.data.protocol.parseHexColor
+import com.minecraftmc22.foliaremote.data.protocol.parseStateMessage
 import com.minecraftmc22.foliaremote.data.remote.ConnectionState
 import com.minecraftmc22.foliaremote.data.remote.RemoteRepository
 import kotlinx.coroutines.CoroutineScope
@@ -87,6 +88,8 @@ object PlaybackEngine {
     private var lastPlaying = false
     private var ticker: Job? = null
     private var coverJob: Job? = null
+    /** 后台断线自愈的 HTTP 探活：避免同一时刻堆起一串请求。 */
+    private var probeJob: Job? = null
     private var currentCoverUrl: String? = null
     /** 正在为哪个封面地址加载（避免 1Hz 状态重复触发同一张图的请求）。 */
     private var coverJobUrl: String? = null
@@ -327,37 +330,78 @@ object PlaybackEngine {
         )
     }
 
-    /** 1Hz tick：playing 时本地插值推进 position + 后台看门狗。常驻单例，后台照跑。 */
+    /** 5Hz tick：playing 时本地插值推进 position + 后台看门狗。常驻单例，后台照跑。 */
     private fun startTicker() {
         ticker?.cancel()
         ticker = scope.launch {
             while (isActive) {
                 delay(200)
+                val now = System.currentTimeMillis()
                 val state = _snapshot.value
                 if (state.playing && state.durationSec > 0) {
-                    val elapsed = (System.currentTimeMillis() - lastServerAtMs) / 1000.0
+                    val elapsed = (now - lastServerAtMs) / 1000.0
                     var next = lastServerPosition + elapsed
                     if (next >= state.durationSec) next = state.durationSec
                     _snapshot.value = state.copy(positionSec = next)
-                    val now = System.currentTimeMillis()
                     if (now - lastSessionTickMs >= 1000) {
                         lastSessionTickMs = now
                         updateMediaSession(positionOverride = next)
                     }
                 }
-                // 后台看门狗：通知/锁屏全靠状态帧刷新，Doze / 厂商省电会把 WebSocket 掐成
-                // 「看着连着、实际收不到帧」的半死连接。这里持续巡检：超过 15 秒没收到任何帧
-                // 就静默重连，用户不回前台通知也能自己跟上换歌。
-                if (_snapshot.value.connection is ConnectionState.Connected && lastServerAtMs > 0) {
-                    val now = System.currentTimeMillis()
-                    if (now - repository.lastMessageAtMs > STALE_THRESHOLD_MS &&
-                        now - lastHealAtMs > HEAL_INTERVAL_MS
-                    ) {
-                        lastHealAtMs = now
-                        repository.connect()
+                // 后台看门狗：两种情况都要在后台自己恢复，不能等用户打开 App。
+                // ① 连着但半死（Doze 掐成收不到帧）→ 静默重连，通知继续跟着换歌；
+                // ② 已经断线（OkHttp 心跳超时 / 系统掐网）→ HTTP 探活，网络一通就无条件重连。
+                //    原先断线只靠 scheduleReconnect 的指数退避协程，后台省电把它挂住就永远连不回来，
+                //    电脑端面板也一直显示「设备已离线」。
+                if (repository.hasTarget() && !repository.isManuallyStopped() &&
+                    now - lastHealAtMs >= HEAL_INTERVAL_MS
+                ) {
+                    when (_snapshot.value.connection) {
+                        is ConnectionState.Connected -> {
+                            // 连着但收不到帧：静默重连，通知继续跟着换歌。
+                            if (now - repository.lastMessageAtMs >= STALE_THRESHOLD_MS) {
+                                lastHealAtMs = now
+                                repository.connect()
+                            }
+                        }
+                        // Connecting 要留给建连一点时间，别在启动那一下就把它打断重来。
+                        is ConnectionState.Connecting -> Unit
+                        else -> {
+                            // Error / Disconnected：HTTP 探活，网络一通就无条件重连。
+                            lastHealAtMs = now
+                            healProbe()
+                        }
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * 断线自愈：先走一次 HTTP 探活。WS 被掐不代表网络不通（系统省电常只掐长连接），
+     * HTTP 通了就把快照喂给状态机刷新通知，再无条件重连 WS，不必等指数退避。
+     */
+    private fun healProbe() {
+        if (probeJob?.isActive == true) return
+        probeJob = scope.launch {
+            if (repository.isManuallyStopped()) return@launch
+            val text = repository.fetchSnapshotText() ?: return@launch
+            parseStateMessage(text)?.let { onEvent(ServerEvent.Playback(it)) }
+            if (_snapshot.value.connection !is ConnectionState.Connected) {
+                repository.forceReconnect()
+            }
+        }
+    }
+
+    /** 屏幕点亮 / 解锁 / 网络变化：立刻做一次自愈检查，不必等下一个 tick。 */
+    fun onWake() {
+        if (!initialized || !repository.hasTarget() || repository.isManuallyStopped()) return
+        if (_snapshot.value.connection is ConnectionState.Connected) {
+            if (System.currentTimeMillis() - repository.lastMessageAtMs >= STALE_THRESHOLD_MS) {
+                repository.connect()
+            }
+        } else {
+            healProbe()
         }
     }
 
