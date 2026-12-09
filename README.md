@@ -1,9 +1,35 @@
 # Folia 遥控（Android / iOS）
 
-用安卓或 iOS 手机遥控电脑上的 [Folia](https://github.com/zaixiaxingzhang/folia-major) 音乐播放器。需要配合 [`Just-Enough-Setting`](https://github.com/minecraftmc22/Just-Enough-Setting) 模组 **v1.6.4+**（电脑端面板里的整页叫「JES」）。
+用安卓或 iOS 手机遥控电脑上的 [Folia](https://github.com/zaixiaxingzhang/folia-major) 音乐播放器。需要配合 [`Just-Enough-Setting`](https://github.com/minecraftmc22/Just-Enough-Setting) 模组 **v1.6.4+**（电脑端面板里的整页叫「JES」）；播放列表分批加载、新二维码要 **v1.8.2+**。
+
+当前版本 **1.10.10**。下载：[Android APK](https://github.com/minecraftmc22/folia-remote/releases/latest) · [iOS IPA](https://github.com/minecraftmc22/folia-remote/releases?q=ios-v)
 
 - **Android**（本仓库 `app/`）：Kotlin + Compose，tag `v*` 触发 CI 出 APK
 - **iOS**（`ios/`）：SwiftUI，tag `ios-v*` 触发 CI 出未签名 IPA（Sideloadly / AltStore / Xcode 侧载），说明见 [ios/README.md](ios/README.md)；两端协议完全一致
+
+## 截图
+
+截图取自 **1.10.10**（Android 15 / iOS 17，电脑端模组 1.8.2；强调色由电脑端主题推过来，所以两台机器颜色不一样）。
+
+**Android** · 竖屏播放页 / 横屏「左信息 + 右歌词」/ 播放列表（分批加载）
+
+| 播放页 | 横屏 | 播放列表 |
+|:--:|:--:|:--:|
+| <img src="docs/screenshots/android/player.jpg" width="200" alt="Android 竖屏播放页"> | <img src="docs/screenshots/android/landscape.jpg" width="360" alt="Android 横屏"> | <img src="docs/screenshots/android/queue.jpg" width="360" alt="Android 播放列表"> |
+
+| 电脑端歌词样式 | 设置 |
+|:--:|:--:|
+| <img src="docs/screenshots/android/lyric-styles.jpg" width="190" alt="Android 歌词样式"> | <img src="docs/screenshots/android/settings.jpg" width="190" alt="Android 设置"> |
+
+**iOS** · 竖屏播放页 / 横屏「左歌词 + 右信息」/ 设置 · 我的电脑
+
+| 播放页 | 横屏 | 我的电脑 |
+|:--:|:--:|:--:|
+| <img src="docs/screenshots/ios/player.jpg" width="200" alt="iOS 竖屏播放页"> | <img src="docs/screenshots/ios/landscape.jpg" width="360" alt="iOS 横屏"> | <img src="docs/screenshots/ios/computers.jpg" width="190" alt="iOS 我的电脑"> |
+
+| 设置 | 检查更新 |
+|:--:|:--:|
+| <img src="docs/screenshots/ios/settings.jpg" width="190" alt="iOS 设置"> | <img src="docs/screenshots/ios/update.jpg" width="190" alt="iOS 检查更新"> |
 
 ## 功能
 
@@ -16,10 +42,14 @@
 - 封面那一块**左右滑动切上下首、单击播放/暂停**
 - 控制条最右边的**「穿透」**：一点就让电脑上那台 Folia 主窗口鼠标穿透（还看得见、点不到，鼠标事件落到下面的窗口上）；穿透打开后旁边会多出**「置顶」**，把它钉在其他窗口之上。**模组 v1.6.5 起这两个按钮不再出现**：那套开关用的是 Folia 自己的私有窗口桥，模组市场审查不接受，模组已移除该调用，手机端收到 `available:false` 就隐藏按钮
 - **多台电脑**：配对过的电脑都留在列表里，随时切换；取消配对是双向的（电脑端的设备表里也会消失）
-- **局域网自动发现**：配对页的「局域网」标签会广播探测（UDP 47823），把同一网段里开着遥控服务的电脑列出来（显示主机名、地址、模组版本），不用再去电脑上看 IP
+- **设备信息 / 断开 / 备注**（配合模组 1.8.1+）：电脑端设备表每行显示 `Android 15 · App 1.10.10`；电脑端可只把某台**断开**（保留配对，手机上点「连接」就能回来，不用重新扫码）；两端都能给对面写备注，存在各自本机、互不覆盖
+- **播放列表分批加载**（配合模组 1.8.2+）：进页面先给 500 首，滑到末尾自动再要 500 首，直到拿全——几千首的队列也不用等一次拉完，副标题会写「共 N 首 · 已加载 M 首，继续下滑加载更多」
+- **局域网自动发现**：配对页的「局域网」标签会广播探测（UDP 47823），把同一网段里开着遥控服务的电脑列出来（显示主机名、地址、模组版本），不用再去电脑上看 IP；搜不到时会把原因说出来（本地网络权限被拒 / 广播发不出去 / 没搜到）
 - **手机端改电脑的 SMTC 配置**：三个开关、歌词延迟、五个目标的片段顺序与增删、连接符/自定义文本/进度模板
 - **手机端 SMTC**：手机自己的通知栏/锁屏那三行也能用同一套片段编排（歌名、歌手、专辑、歌词、逐词、播放时长、连接符…），开关在手机上、编排存在电脑上
 - 设置页 + 关于页（版本与 GitHub 地址）
+- **后台常驻**：Android 用前台服务 + 精确保活闹钟，锁屏、切后台、划掉后台卡片都不断连（亮屏 / 解锁 / 网络变化立即自愈）；设置 → 后台有**「连接诊断」**，可一键复制进程与服务日志。iOS 用后台音频占位，退到后台不被挂起
+- **应用内更新**：Android 查 GitHub 最新 APK，下载后直接拉起系统安装器（装前校验签名）；iOS 用 TrollStore 一键覆盖安装，没有 TrollStore 就下 IPA 自己侧载
 - **控制中心 / 锁屏播放控制**（iOS 1.6.0 起）：电脑端在播的歌会挂到系统「正在播放」，控制中心、锁屏、耳机线控都能直接 播放/暂停/上下曲/拖进度；断开连接自动清掉
 - **主题颜色跟随电脑端**：电脑端模组 v1.6.6+ 会把宿主主题的强调色推过来（随歌 / 随明暗切换而变），播放页、设置、队列、歌词的强调控件跟着一起变；旧模组没推时保持 JES 默认绿
 - 设置 → 播放 → **「屏幕常亮」**：停在播放页时不让屏幕熄灭（默认开，只对播放页生效，去别的页面恢复正常息屏）
