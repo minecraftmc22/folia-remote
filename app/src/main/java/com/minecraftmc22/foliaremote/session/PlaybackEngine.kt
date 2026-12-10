@@ -406,6 +406,8 @@ object PlaybackEngine {
             playing = state.playing,
             positionSec = positionOverride ?: state.positionSec,
             durationSec = state.durationSec,
+            liked = state.liked,
+            likeSupported = state.likeSupported,
         )
     }
 

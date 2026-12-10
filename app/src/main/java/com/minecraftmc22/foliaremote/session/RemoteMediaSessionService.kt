@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
@@ -90,6 +91,10 @@ class RemoteMediaSessionService : Service() {
                     override fun onSkipToNext() = dispatch("next")
                     override fun onSkipToPrevious() = dispatch("previous")
                     override fun onSeekTo(pos: Long) = dispatch("seek", pos / 1000.0)
+                    // 系统媒体面板 / 车机 / 部分厂商流体云会展示这里声明的自定义动作。
+                    override fun onCustomAction(action: String?, extras: Bundle?) {
+                        if (action == ACTION_LIKE) dispatch("like")
+                    }
                 })
                 setSessionActivity(sessionActivity())
                 isActive = true
@@ -146,6 +151,8 @@ class RemoteMediaSessionService : Service() {
             .addAction(R.drawable.ic_skip_previous, "上一首", actionIntent("previous"))
             .addAction(if (metaPlaying) R.drawable.ic_pause else R.drawable.ic_play, "播放/暂停", actionIntent("toggle"))
             .addAction(R.drawable.ic_skip_next, "下一首", actionIntent("next"))
+        // 第 4 个按钮：喜欢 / 取消喜欢。紧凑视图仍只放 0/1/2 三个，展开后可见。
+        likeAction(this)?.let { builder.addAction(it) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         }
@@ -190,6 +197,8 @@ class RemoteMediaSessionService : Service() {
         const val NOTIFICATION_ID = 1001
         const val ACTION_MEDIA = "com.minecraftmc22.foliaremote.MEDIA"
         const val EXTRA_COMMAND = "command"
+        /** MediaSession 自定义动作：通知 / 锁屏 / 车机上的「喜欢」按钮。 */
+        const val ACTION_LIKE = "com.minecraftmc22.foliaremote.ACTION_LIKE"
 
         /** 唤醒锁上限 12 小时：超时自动释放兜底，防意外泄漏；正常一次遥控用不到这么久。 */
         private const val WAKE_LOCK_TIMEOUT_MS = 12 * 60 * 60 * 1000L
@@ -199,6 +208,9 @@ class RemoteMediaSessionService : Service() {
         @Volatile private var metaSubtitle: String? = null
         @Volatile private var metaCover: Bitmap? = null
         @Volatile private var metaPlaying: Boolean = false
+        /** 喜欢状态与能力：旧模组不下发 liked，能力未知时通知上不显示这个按钮。 */
+        @Volatile private var metaLiked: Boolean = false
+        @Volatile private var metaLikeSupported: Boolean = false
 
         /** ViewModel 注入的命令回调（进程内桥）：type -> (seconds)。 */
         @Volatile var commandHandler: ((type: String, value: Double?) -> Unit)? = null
@@ -228,6 +240,8 @@ class RemoteMediaSessionService : Service() {
             metaSubtitle = null
             metaCover = null
             metaPlaying = false
+            metaLiked = false
+            metaLikeSupported = false
             try {
                 session?.isActive = false
                 session?.release()
@@ -248,12 +262,17 @@ class RemoteMediaSessionService : Service() {
             playing: Boolean,
             positionSec: Double,
             durationSec: Double,
+            liked: Boolean = false,
+            likeSupported: Boolean = false,
         ) {
             metaTitle = title.ifBlank { null }
             metaSubtitle = listOf(artist, album).filter { it.isNotBlank() }.joinToString(" — ").ifBlank { null }
             metaCover = cover
             val changedPlayState = metaPlaying != playing
             metaPlaying = playing
+            val changedLike = metaLiked != liked || metaLikeSupported != likeSupported
+            metaLiked = liked
+            metaLikeSupported = likeSupported
 
             val mediaSession = session
             if (mediaSession != null) {
@@ -266,7 +285,7 @@ class RemoteMediaSessionService : Service() {
                     .build()
                 mediaSession.setMetadata(metadata)
 
-                val state = PlaybackStateCompat.Builder()
+                val stateBuilder = PlaybackStateCompat.Builder()
                     .setActions(
                         PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
                             PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
@@ -277,12 +296,20 @@ class RemoteMediaSessionService : Service() {
                         (positionSec * 1000).toLong(),
                         if (playing) 1f else 0f,
                     )
-                    .build()
-                mediaSession.setPlaybackState(state)
+                if (metaLikeSupported) {
+                    stateBuilder.addCustomAction(
+                        PlaybackStateCompat.CustomAction.Builder(
+                            ACTION_LIKE,
+                            context.getString(if (metaLiked) R.string.notification_unlike else R.string.notification_like),
+                            if (metaLiked) R.drawable.ic_favorite else R.drawable.ic_favorite_border,
+                        ).build()
+                    )
+                }
+                mediaSession.setPlaybackState(stateBuilder.build())
             }
 
-            // 通知里的播放/暂停图标变化时才重建，避免每次 tick 都刷新通知。
-            if (changedPlayState) {
+            // 通知里的播放/暂停图标、喜欢图标变化时才重建，避免每次 tick 都刷新通知。
+            if (changedPlayState || changedLike) {
                 val manager = context.getSystemService(NotificationManager::class.java)
                 manager.notify(NOTIFICATION_ID, buildNotificationStatic(context))
             }
@@ -321,8 +348,17 @@ class RemoteMediaSessionService : Service() {
                 .addAction(R.drawable.ic_skip_previous, "上一首", broadcastPI(context, "previous"))
                 .addAction(if (metaPlaying) R.drawable.ic_pause else R.drawable.ic_play, "播放/暂停", broadcastPI(context, "toggle"))
                 .addAction(R.drawable.ic_skip_next, "下一首", broadcastPI(context, "next"))
+            likeAction(context)?.let { builder.addAction(it) }
             return builder.build()
         }
+
+        /** 喜欢按钮：只有电脑端声明支持（模组 1.7.0+）时才加，旧模组保持三个按钮。 */
+        private fun likeAction(context: Context): NotificationCompat.Action? =
+            if (!metaLikeSupported) null else NotificationCompat.Action.Builder(
+                if (metaLiked) R.drawable.ic_favorite else R.drawable.ic_favorite_border,
+                context.getString(if (metaLiked) R.string.notification_unlike else R.string.notification_like),
+                broadcastPI(context, "like"),
+            ).build()
 
         private fun broadcastPI(context: Context, type: String): PendingIntent {
             val intent = Intent(context, MediaActionReceiver::class.java).apply {

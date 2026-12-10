@@ -2,7 +2,7 @@
 
 用安卓或 iOS 手机遥控电脑上的 [Folia](https://github.com/zaixiaxingzhang/folia-major) 音乐播放器。需要配合 [`Just-Enough-Setting`](https://github.com/minecraftmc22/Just-Enough-Setting) 模组 **v1.6.4+**（电脑端面板里的整页叫「JES」）；播放列表分批加载、新二维码要 **v1.8.2+**。
 
-当前版本 **1.10.10**。下载：[Android APK](https://github.com/minecraftmc22/folia-remote/releases/latest) · [iOS IPA](https://github.com/minecraftmc22/folia-remote/releases?q=ios-v)
+当前版本 **1.10.11**。下载：[Android APK](https://github.com/minecraftmc22/folia-remote/releases/latest) · [iOS IPA](https://github.com/minecraftmc22/folia-remote/releases?q=ios-v)
 
 - **Android**（本仓库 `app/`）：Kotlin + Compose，tag `v*` 触发 CI 出 APK
 - **iOS**（`ios/`）：SwiftUI，tag `ios-v*` 触发 CI 出未签名 IPA（Sideloadly / AltStore / Xcode 侧载），说明见 [ios/README.md](ios/README.md)；两端协议完全一致
@@ -42,7 +42,7 @@
 - 封面那一块**左右滑动切上下首、单击播放/暂停**
 - 控制条最右边的**「穿透」**：一点就让电脑上那台 Folia 主窗口鼠标穿透（还看得见、点不到，鼠标事件落到下面的窗口上）；穿透打开后旁边会多出**「置顶」**，把它钉在其他窗口之上。**模组 v1.6.5 起这两个按钮不再出现**：那套开关用的是 Folia 自己的私有窗口桥，模组市场审查不接受，模组已移除该调用，手机端收到 `available:false` 就隐藏按钮
 - **多台电脑**：配对过的电脑都留在列表里，随时切换；取消配对是双向的（电脑端的设备表里也会消失）
-- **设备信息 / 断开 / 备注**（配合模组 1.8.1+）：电脑端设备表每行显示 `Android 15 · App 1.10.10`；电脑端可只把某台**断开**（保留配对，手机上点「连接」就能回来，不用重新扫码）；两端都能给对面写备注，存在各自本机、互不覆盖
+- **设备信息 / 断开 / 备注**（配合模组 1.8.1+）：电脑端设备表每行显示 `Android 15 · App 1.10.11`；电脑端可只把某台**断开**（保留配对，手机上点「连接」就能回来，不用重新扫码）；两端都能给对面写备注，存在各自本机、互不覆盖
 - **播放列表分批加载**（配合模组 1.8.2+）：进页面先给 500 首，滑到末尾自动再要 500 首，直到拿全——几千首的队列也不用等一次拉完，副标题会写「共 N 首 · 已加载 M 首，继续下滑加载更多」
 - **局域网自动发现**：配对页的「局域网」标签会广播探测（UDP 47823），把同一网段里开着遥控服务的电脑列出来（显示主机名、地址、模组版本），不用再去电脑上看 IP；搜不到时会把原因说出来（本地网络权限被拒 / 广播发不出去 / 没搜到）
 - **手机端改电脑的 SMTC 配置**：三个开关、歌词延迟、五个目标的片段顺序与增删、连接符/自定义文本/进度模板
@@ -54,6 +54,7 @@
 - **主题颜色跟随电脑端**：电脑端模组 v1.6.6+ 会把宿主主题的强调色推过来（随歌 / 随明暗切换而变），播放页、设置、队列、歌词的强调控件跟着一起变；旧模组没推时保持 JES 默认绿
 - 设置 → 播放 → **「屏幕常亮」**：停在播放页时不让屏幕熄灭（默认开，只对播放页生效，去别的页面恢复正常息屏）
 - 系统媒体通知（下拉栏 / 锁屏）也能控制播放，用 `MediaSessionCompat`
+- **通知 / 锁屏上的「喜欢」按钮**（Android 1.10.11 起，需模组 1.7.0+）：展开媒体通知会看到第四个红心按钮，点一下直接给电脑发 `like`，红心实心/空心跟着电脑端状态变；同时在 `MediaSession` 里声明了自定义动作，车机 / 系统媒体面板 / 部分厂商流体云若支持渲染自定义动作也能直接点。**是否出现在流体云上由 ROM 决定**，App 这边不调用任何厂商私有接口
 - App 内 Liquid Glass 风格界面（[Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)）；Android 13+ 完整折射，老设备自动降级为半透明
 
 ## 构建
@@ -86,7 +87,7 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 - 配对：`POST /api/pair {code, deviceName}` → `{token}`
 - 状态：WebSocket `/ws?token=` 推两种包——`kind=state` 是全量（歌曲/时长/封面/歌词），`kind=position` 只有 `position` + `state`；`GET /api/snapshot` 拉全量快照
 - 歌词：`state` 里带 `lyrics[]`，每行有 `fullText`（整行原文）、`words[]`（逐词时间戳）与 `translation`（译文，没有时为空串）
-- 控制：`{type: toggle|play|pause|next|previous|seek|setVolume}` 经 WS（或 `POST /api/command`）
+- 控制：`{type: toggle|play|pause|next|previous|seek|setVolume|like}` 经 WS（或 `POST /api/command`）
 - 电脑端窗口：`{type:"window", clickThrough?, alwaysOnTop?}` 改电脑上 Folia 主窗口的穿透 / 置顶；电脑端回一条 `kind=window {available, clickThrough, alwaysOnTop}`（`available:false` 表示这版模组碰不到窗口，手机就不显示那两个按钮）。**模组 v1.6.5 起恒为 `available:false`**——Folia 没有公开的窗口接口，模组不再调用它的私有桥；协议保留，等宿主提供公开接口后可以直接接上
 - 播放列表：`{type:"queue"}` 要队列 → 电脑端回一条 `kind=queue`（`items[{i,t,a,r}]` + `length/currentIndex/queueKind`，一次 500 条）；
   滑到末尾再发 `{type:"queuePage", offset, limit}` 要下一批（模组 1.8.2+），电脑端回 `kind=queuePage`
@@ -117,6 +118,7 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 
 > Android 用 `v*` tag，iOS 用 `ios-v*` tag，两条线各自独立发版；两端应用内更新各查各的。
 
+- **1.10.11**（Android：通知 / 锁屏加「喜欢」按钮）：常驻媒体通知在「上一首 / 播放暂停 / 下一首」之外多一个红心按钮，点一下直接给电脑发 `like`（需模组 **1.7.0+**；旧模组不下发 `liked` 字段，按钮自动隐藏）；`MediaSession` 里同时声明 `com.minecraftmc22.foliaremote.ACTION_LIKE` 自定义动作，车机 / 系统媒体面板 / 部分厂商流体云若能渲染自定义动作也能直接点，是否出现由 ROM 决定，App 不调用任何厂商私有接口。红心实心 / 空心随电脑端回推的 `liked` 状态更新。iOS 端无此按钮，仅版本号跟随。
 - **1.10.10**（播放列表分批加载 + 扫描 / 深链 / 两个闪退）：配合模组 1.8.2——播放列表先给 500 首，
   滑到末尾自动再要 500 首（`{type:"queuePage", offset, limit}` → `kind=queuePage`，同一个 version
   才拼接），副标题显示「已加载 N 首，继续下滑加载更多」。扫码器认模组 1.8.2 的新二维码

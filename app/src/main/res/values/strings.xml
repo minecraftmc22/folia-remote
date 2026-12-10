@@ -5,4 +5,6 @@
     <string name="channel_remote_desc">手机遥控 Folia 的播放状态与控制</string>
     <string name="notification_title">Folia 遥控</string>
     <string name="notification_connecting">正在连接电脑…</string>
+    <string name="notification_like">喜欢</string>
+    <string name="notification_unlike">取消喜欢</string>
 </resources>
