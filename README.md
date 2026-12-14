@@ -78,6 +78,19 @@ gradle assembleRelease   # 或 ./gradlew assembleRelease（需先生成 wrapper�
 - **一直显示「未在播放」**：App **v1.0.1+** 已修复。旧版把电脑端每秒推送的进度包（`kind=position`，只带进度和播放状态）当成全量状态，于是每秒都会把歌曲、封面、歌词清空一次。现在进度包只更新进度，歌曲信息由 `kind=state` 维护。
 - **「局域网」标签搜不到电脑**：先确认电脑端开关是开的；发现走 UDP 广播（47823），Windows 防火墙拦了就用「手动输入」填地址——地址在电脑端「JES」整页里。部分路由器会隔离无线客户端（AP 隔离），这时两台设备互相都看不见。
 - **连不上电脑**：电脑上可能有多张网卡，主地址不一定是真实局域网。电脑端面板会列出「其他网卡地址」，用手动输入换一个即可（Hyper-V / VMware / Tailscale 这类虚拟网卡手机连不上）。
+- **用端口映射工具（UU 远程 / frp / 花生壳等）转接后手机连不上**：这类工具映射出来的「本地端口」多半只监听在**主控端电脑的 `127.0.0.1`**（回环地址），不监听局域网网卡，所以只有那台电脑自己能连，手机填它的 IP:端口会被直接拒绝。自检：在那台电脑上跑 `curl http://127.0.0.1:<映射端口>/api/health`，返回 `{"ok":true,...}` 说明映射本身是好的，纯粹是回环问题。两种解法：
+  - **能直连就别转接**：手机和 JES 机在同一局域网时，直接填 JES 机的 `IP:1988`。别扫面板二维码——二维码里编的是 JES 机自己的地址，手机到不了。
+  - **必须转接时做二次转发**：在跑映射工具的电脑上用管理员 CMD，把回环端口暴露到局域网（以下以 UU 映射 1914、转发到 1915 为例，端口按实际改）：
+    ```cmd
+    netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=1915 connectaddress=127.0.0.1 connectport=1914
+    netsh advfirewall firewall add rule name="JES relay 1915" dir=in action=allow protocol=TCP localport=1915
+    ```
+    然后手机填 `那台电脑的IP:1915`。若转发不生效（少数 Windows 内核转发到回环无效），把 `connectaddress` 改成那台电脑的局域网 IP 重试。用完删除：
+    ```cmd
+    netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=1915
+    netsh advfirewall firewall delete rule name="JES relay 1915"
+    ```
+  - **配对**：走手动输入，填映射后的地址和端口，配对码是电脑端面板显示的那 6 位数字（90 秒过期，过期点面板刷新）。注意 UU 这类工具的映射依赖连接/窗口，关掉映射后面向局域网的端口也失效。
 - **歌词是空的**：确认电脑端 Folia 里这首歌本身有歌词；逐词高亮需要歌词带词时间戳。
 
 ## 通信协议
