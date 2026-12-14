@@ -74,48 +74,43 @@ struct HomeView: View {
         }
     }
 
-    /** 横屏双栏：左右顺序由「设置-外观」决定；工具栏独占顶部一行、靠右，不随两栏交换移动。 */
+    /** 横屏双栏：左右顺序由「设置-外观」决定；连接状态和工具栏都跟着控制栏走。 */
     private func landscapeBody(width: CGFloat, height: CGFloat) -> some View {
         let controlsOnLeft = store.settings.landscapeLayout == .controlsLeftLyricsRight
-        return VStack(spacing: 4) {
-            // 刷新 / 竖屏 / 更多：屏幕右上角，和两栏左右顺序无关。
-            HStack(spacing: 8) {
-                Spacer()
-                refreshButton
-                orientationButton(target: .portrait)
-                moreMenu
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-
-            HStack(alignment: .top, spacing: 16) {
-                if controlsOnLeft {
-                    landscapeControlPane(width: width, height: height).padding(.leading, 20)
-                    landscapeLyricsPane.padding(.trailing, 20)
-                } else {
-                    landscapeLyricsPane.padding(.leading, 20)
-                    landscapeControlPane(width: width, height: height).padding(.trailing, 20)
-                }
+        return HStack(alignment: .top, spacing: 16) {
+            if controlsOnLeft {
+                landscapeControlPane(width: width, height: height).padding(.leading, 20)
+                landscapeLyricsPane.padding(.trailing, 20)
+            } else {
+                landscapeLyricsPane.padding(.leading, 20)
+                landscapeControlPane(width: width, height: height).padding(.trailing, 20)
             }
         }
+        .padding(.top, 12)
     }
 
-    /** 横屏歌词栏（含顶部连接徽章）。 */
+    /** 横屏歌词栏。 */
     private var landscapeLyricsPane: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                ConnectionBadge(session: session, server: server, store: store)
-                Spacer()
-            }
-            Text("歌词").font(.headline).foregroundStyle(.white)
+            Text("歌词")
+                .font(.headline)
+                .foregroundStyle(.white)
+                .padding(.top, 4)
             LyricsPane(session: session, showTranslation: store.settings.showTranslation)
         }
         .frame(maxWidth: .infinity)
     }
 
-    /** 横屏控制栏：封面 + 信息 + 进度 + 播放控制。 */
+    /** 横屏控制栏：左上角连接状态 + 右上角刷新/竖屏/菜单，下方封面 + 信息 + 进度 + 播放控制。 */
     private func landscapeControlPane(width: CGFloat, height: CGFloat) -> some View {
         VStack(spacing: 14) {
+            HStack(spacing: 8) {
+                ConnectionBadge(session: session, server: server, store: store)
+                Spacer()
+                refreshButton
+                orientationButton(target: .portrait)
+                moreMenu
+            }
             cover
                 .frame(maxHeight: min(height * 0.34, 220))
                 .clipped()
