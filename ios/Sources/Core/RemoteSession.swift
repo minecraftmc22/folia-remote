@@ -61,6 +61,13 @@ final class RemoteSession: ObservableObject {
     private(set) var server: ServerEntry?
     private var task: URLSessionWebSocketTask?
     private var ticker: Timer?
+    /**
+     * 进度平滑插值（对齐 Android 端 PlaybackEngine）：服务器每秒推一帧 position，
+     * 逐词歌词需要亚秒精度，1Hz 的帧直接驱动会让高亮一次跨好几个词。本地按 5Hz 用
+     * 「最后收到的服务器位置 + 距那帧过去的秒数」补帧，逐词才跟得上。
+     */
+    private var lastServerPosition: Double = 0
+    private var lastServerAt: Date = .distantPast
     private var reconnectItem: DispatchWorkItem?
     private let http = URLSession.shared
     private let decoder = JSONDecoder()
@@ -191,7 +198,11 @@ final class RemoteSession: ObservableObject {
             if let song = message.song { self.song = song }
             if let state = message.state { playbackState = state }
             if let duration = message.duration, duration > 0 { self.duration = duration }
-            if let position = message.position { self.position = position }
+            if let position = message.position {
+                self.position = position
+                self.lastServerPosition = position
+                self.lastServerAt = Date()
+            }
             if let cover = message.coverUrl { coverUrl = cover }
             if let phone = message.phone { self.phone = phone }
             if let lyrics = message.lyrics { self.lyrics = lyrics }
@@ -209,7 +220,11 @@ final class RemoteSession: ObservableObject {
         case "position":
             // duration <= 0 当「这次没说」：同曲保留旧值（与 Android 端同一约定）。
             if let duration = message.duration, duration > 0 { self.duration = duration }
-            if let position = message.position { self.position = position }
+            if let position = message.position {
+                self.position = position
+                self.lastServerPosition = position
+                self.lastServerAt = Date()
+            }
             if let state = message.state { playbackState = state }
             if let phone = message.phone { self.phone = phone }
             NowPlayingManager.shared.sync(
@@ -289,13 +304,21 @@ final class RemoteSession: ObservableObject {
         )
     }
 
+    /**
+     * 5Hz 本地插值（对齐 Android 端 PlaybackEngine.startTicker）：电脑端每秒才推一帧 position，
+     * 逐词歌词按词时间戳高亮，1Hz 一跳会一次跨掉好几个词（一句 3 秒的歌词只采样 3 次）。
+     * 这里以最后一帧服务器位置为基准、用本地时钟补足帧间时间，把高亮精度提到 0.2 秒。
+     */
     private func startTicker() {
         ticker?.invalidate()
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.playbackState == "playing" else { return }
-                let next = self.position + 1
-                self.position = self.duration > 0 ? min(next, self.duration) : next
+                guard let self, self.playbackState == "playing", self.duration > 0 else { return }
+                let elapsed = Date().timeIntervalSince(self.lastServerAt)
+                // 服务器帧迟到/时钟回拨时 elapsed 可能为负，夹到 0，避免进度倒退。
+                var next = self.lastServerPosition + max(0, elapsed)
+                if next >= self.duration { next = self.duration }
+                self.position = next
             }
         }
         RunLoop.main.add(timer, forMode: .common)
