@@ -25,7 +25,7 @@ struct SettingsView: View {
         NavigationView {
             // 横屏 sheet 不支持下拉关闭，必须给一个显式关闭入口。
             // 走 ScreenScaffold 的 onBack（左上角返回箭头）：dismiss 掉整个 sheet。
-            ScreenScaffold(title: "设置", subtitle: "配对的电脑、显示偏好与 SMTC 编排", onBack: { dismiss() }) {
+            ScreenScaffold(title: "设置", subtitle: "配对的电脑、显示偏好与 SMTC 编排") {
                 SectionLabel("我的电脑（\(store.settings.servers.count)）")
                 if store.settings.servers.isEmpty {
                     Card { Text("还没有配对过电脑").foregroundStyle(.white) }
@@ -129,6 +129,8 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                     .disabled(updater.state == .checking)
                 }
+            } onBack: {
+                dismiss()
             }
             .sheet(isPresented: $showEditor) {
                 SmtcEditorView(session: session)
