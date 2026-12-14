@@ -23,7 +23,9 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationView {
-            ScreenScaffold(title: "设置", subtitle: "配对的电脑、显示偏好与 SMTC 编排") {
+            // 横屏 sheet 不支持下拉关闭，必须给一个显式关闭入口。
+            // 走 ScreenScaffold 的 onBack（左上角返回箭头）：dismiss 掉整个 sheet。
+            ScreenScaffold(title: "设置", subtitle: "配对的电脑、显示偏好与 SMTC 编排", onBack: { dismiss() }) {
                 SectionLabel("我的电脑（\(store.settings.servers.count)）")
                 if store.settings.servers.isEmpty {
                     Card { Text("还没有配对过电脑").foregroundStyle(.white) }
@@ -159,6 +161,9 @@ struct SettingsView: View {
                 Text("确定要和「\(pendingRemove?.displayName ?? "")」解除配对吗？电脑端的设备列表里也会删掉本机。")
             }
         }
+        // 标题栏由 ScreenScaffold 自己画，系统导航栏是空的；横屏下它会顶出一大块空白，
+        // 让「设置」离顶部很远。隐藏掉，保留 ScreenScaffold 的 onBack 关闭按钮即可。
+        .navigationBarHidden(true)
         .preferredColorScheme(.dark)
     }
 
