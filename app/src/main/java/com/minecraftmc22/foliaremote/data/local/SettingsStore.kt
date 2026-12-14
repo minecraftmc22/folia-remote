@@ -52,6 +52,8 @@ data class AppSettings(
      * 不想要的人（比如当后台遥控用）到设置里关掉即可。
      */
     val keepScreenOn: Boolean = true,
+    /** 横屏播放页两栏顺序：false 左控制栏右歌词（默认），true 左歌词右控制栏。 */
+    val isLandscapeLyricsLeft: Boolean = false,
     /**
      * 用户点过「不再提醒」的那个版本。
      *
@@ -76,6 +78,7 @@ class SettingsStore(private val context: Context) {
         val AUTO_CHECK_UPDATE = booleanPreferencesKey("update.autoCheck")
         val IGNORED_UPDATE_VERSION = stringPreferencesKey("update.ignoredVersion")
         val KEEP_SCREEN_ON = booleanPreferencesKey("player.keepScreenOn")
+        val LANDSCAPE_LYRICS_LEFT = booleanPreferencesKey("player.landscapeLyricsLeft")
 
         // v1 的单条记录，只读一次用于迁移。
         val LEGACY_HOST = stringPreferencesKey("host")
@@ -116,6 +119,7 @@ class SettingsStore(private val context: Context) {
             // 默认开：更新是这种「局域网小工具」最容易忘的事，开箱自动提醒一次比较合适。
             autoCheckUpdate = prefs[Keys.AUTO_CHECK_UPDATE] ?: true,
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
+            isLandscapeLyricsLeft = prefs[Keys.LANDSCAPE_LYRICS_LEFT] ?: false,
             ignoredUpdateVersion = prefs[Keys.IGNORED_UPDATE_VERSION].orEmpty(),
         )
     }
@@ -127,6 +131,7 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.SHOW_TRANSLATION] = settings.showTranslation
             prefs[Keys.AUTO_CHECK_UPDATE] = settings.autoCheckUpdate
             prefs[Keys.KEEP_SCREEN_ON] = settings.keepScreenOn
+            prefs[Keys.LANDSCAPE_LYRICS_LEFT] = settings.isLandscapeLyricsLeft
             prefs[Keys.IGNORED_UPDATE_VERSION] = settings.ignoredUpdateVersion
             // 迁移完就把旧字段清掉，避免下次又被搬一遍。
             prefs.remove(Keys.LEGACY_HOST)

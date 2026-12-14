@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -271,6 +272,28 @@ fun SettingsScreen(
                     )
                 }
                 Text("›", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.titleLarge)
+            }
+        }
+
+        SectionLabel("外观")
+        SettingsCard {
+            Text("横屏播放页布局", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "选控制栏和歌词各自在左边还是右边，竖屏不受影响。",
+                color = Color.White.copy(alpha = 0.6f),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = !app.isLandscapeLyricsLeft,
+                    onClick = { vm.setLandscapeLyricsLeft(false) },
+                    label = { Text("从左到右（左控制栏·右歌词）") },
+                )
+                FilterChip(
+                    selected = app.isLandscapeLyricsLeft,
+                    onClick = { vm.setLandscapeLyricsLeft(true) },
+                    label = { Text("从右到左（左歌词·右控制栏）") },
+                )
             }
         }
 

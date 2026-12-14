@@ -74,40 +74,56 @@ struct HomeView: View {
         }
     }
 
-    /** 横屏双栏（对齐 Android 端横屏）：左歌词，右封面 + 信息 + 进度 + 控制。 */
+    /** 横屏双栏：左右顺序由「设置-外观」决定；工具栏独占顶部一行、靠右，不随两栏交换移动。 */
     private func landscapeBody(width: CGFloat, height: CGFloat) -> some View {
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
-                // 连接徽章放左栏顶部（对齐 Android 横屏）。
-                HStack {
-                    ConnectionBadge(session: session, server: server, store: store)
-                    Spacer()
-                }
-                Text("歌词").font(.headline).foregroundStyle(.white)
-                LyricsPane(session: session, showTranslation: store.settings.showTranslation)
+        let controlsOnLeft = store.settings.landscapeLayout == .controlsLeftLyricsRight
+        return VStack(spacing: 4) {
+            // 刷新 / 竖屏 / 更多：屏幕右上角，和两栏左右顺序无关。
+            HStack(spacing: 8) {
+                Spacer()
+                refreshButton
+                orientationButton(target: .portrait)
+                moreMenu
             }
-            .frame(maxWidth: .infinity)
-            .padding(.leading, 20)
+            .padding(.horizontal, 20)
             .padding(.top, 12)
 
-            VStack(spacing: 14) {
-                HStack {
-                    Spacer()
-                    refreshButton
-                    orientationButton(target: .portrait)
+            HStack(alignment: .top, spacing: 16) {
+                if controlsOnLeft {
+                    landscapeControlPane(width: width, height: height).padding(.leading, 20)
+                    landscapeLyricsPane.padding(.trailing, 20)
+                } else {
+                    landscapeLyricsPane.padding(.leading, 20)
+                    landscapeControlPane(width: width, height: height).padding(.trailing, 20)
                 }
-                cover
-                    .frame(maxHeight: min(height * 0.34, 220))
-                    .clipped()
-                trackInfo
-                progressBlock
-                controls
-                links
             }
-            .padding(.trailing, 20)
-            .padding(.top, 12)
-            .frame(width: min(width * 0.42, height * 1.05))
         }
+    }
+
+    /** 横屏歌词栏（含顶部连接徽章）。 */
+    private var landscapeLyricsPane: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                ConnectionBadge(session: session, server: server, store: store)
+                Spacer()
+            }
+            Text("歌词").font(.headline).foregroundStyle(.white)
+            LyricsPane(session: session, showTranslation: store.settings.showTranslation)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /** 横屏控制栏：封面 + 信息 + 进度 + 播放控制。 */
+    private func landscapeControlPane(width: CGFloat, height: CGFloat) -> some View {
+        VStack(spacing: 14) {
+            cover
+                .frame(maxHeight: min(height * 0.34, 220))
+                .clipped()
+            trackInfo
+            progressBlock
+            controls
+        }
+        .frame(width: min(width * 0.42, height * 1.05))
     }
 
     /** 右上角的方向切换按钮（竖屏显示「横屏」，横屏显示「竖屏」），胶囊文字最直观。 */
@@ -127,6 +143,42 @@ struct HomeView: View {
             .background(Color.white.opacity(0.08), in: Capsule())
         }
         .buttonStyle(.plain)
+    }
+
+    /** 横屏右上角的「…」小菜单：收起歌词/队列/样式/设置四个入口，腾出横屏右栏空间。 */
+    private var moreMenu: some View {
+        Menu {
+            Button {
+                showLyrics = true
+            } label: {
+                Label("歌词", systemImage: "text.quote")
+            }
+            Button {
+                showQueue = true
+                session.send(.queue)
+            } label: {
+                Label("队列", systemImage: "list.bullet")
+            }
+            Button {
+                showLyricStyles = true
+                session.send(.lyricStyles)
+            } label: {
+                Label("样式", systemImage: "paintpalette")
+            }
+            Button {
+                showSettings = true
+            } label: {
+                Label("设置", systemImage: "gearshape")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.white.opacity(0.75))
+                .padding(6)
+                .background(Color.white.opacity(0.08), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("更多")
     }
 
     /** 发现新版本时主页顶部的小横幅，点开更新弹窗（TrollStore 安装）。 */

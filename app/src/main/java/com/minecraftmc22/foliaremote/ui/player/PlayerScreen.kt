@@ -155,7 +155,8 @@ fun PlayerScreen(
 
     // 屏幕常亮：FLAG_KEEP_SCREEN_ON 挂在播放页的组合生命周期上——离开播放页（设置 / 队列 / 歌词页）
     // onDispose 会把标志摘掉，其他页面不受影响。设置里关掉时这里也立刻收效，不用重启页面。
-    val keepScreenOn = vm.app.collectAsStateWithLifecycle().value.keepScreenOn
+    val app = vm.app.collectAsStateWithLifecycle().value
+    val keepScreenOn = app.keepScreenOn
     val activity = LocalView.current.context.findActivity()
     val window = activity?.window
     DisposableEffect(window, keepScreenOn) {
@@ -177,6 +178,7 @@ fun PlayerScreen(
                 state = state,
                 coverModel = coverModel,
                 showTranslation = showTranslation,
+                lyricsLeft = app.isLandscapeLyricsLeft,
                 onOpenLyrics = onOpenLyrics,
                 onOpenQueue = onOpenQueue,
                 onOpenSettings = onOpenSettings,
@@ -285,9 +287,9 @@ private fun PortraitContent(
 }
 
 /**
- * 横屏：左栏「封面 + 信息 + 进度 + 控制」，右栏歌词。
+ * 横屏：两栏（封面信息控制 / 歌词）按「设置 - 外观」决定左右顺序，默认左控制栏右歌词。
  *
- * 左栏不用百分比拍脑袋定封面大小，而是把「进度 + 控制」按固定高度先扣掉，剩下的高度全部给
+ * 控制栏不用百分比拍脑袋定封面大小，而是把「进度 + 控制」按固定高度先扣掉，剩下的高度全部给
  * 封面块（weight(1f) + BoxWithConstraints 算边长）。之前写死 42% 高度，在 315dp 高的横屏上
  * 累计超出 70dp，播放控制整条被屏幕下边缘切掉了。
  */
@@ -298,17 +300,15 @@ private fun LandscapeContent(
     state: PlayerUiState,
     coverModel: Any?,
     showTranslation: Boolean,
+    lyricsLeft: Boolean,
     onOpenLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenLyricStyles: () -> Unit,
     onToggleOrientation: () -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Column(Modifier.weight(1f).fillMaxHeight()) {
+    val infoColumn: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier) {
             TopBar(
                 state.connection, backdrop, compact = true, onOpenSettings = null,
                 onRefresh = { vm.refreshConnection() },
@@ -339,9 +339,10 @@ private fun LandscapeContent(
                 onOpenQueue = onOpenQueue,
             )
         }
-
-        // 右：歌词。点一行跳到那一句。
-        Column(Modifier.weight(1.1f).fillMaxHeight()) {
+    }
+    // 歌词栏：点一行跳到那一句；工具栏按钮放标题行右侧，随歌词栏一起交换。
+    val lyricsColumn: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier) {
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -372,7 +373,7 @@ private fun LandscapeContent(
                         modifier = Modifier.clickable { onOpenLyrics() }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
-                    // 设置入口放在屏幕右上角，比挂在左栏顶部中间（原来那样）像样得多。
+                    // 设置 / 竖屏入口放在歌词栏标题行右侧，随歌词栏一起交换位置。
                     IconButton(onClick = onToggleOrientation, modifier = Modifier.size(30.dp)) {
                         Icon(
                             Icons.Filled.StayCurrentPortrait,
@@ -400,6 +401,19 @@ private fun LandscapeContent(
                 // 列表撑到「顶栏 + 整屏高」，底部一截跑到屏幕外面去。
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
+        }
+    }
+
+    Row(
+        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        if (lyricsLeft) {
+            lyricsColumn(Modifier.weight(1.1f).fillMaxHeight())
+            infoColumn(Modifier.weight(1f).fillMaxHeight())
+        } else {
+            infoColumn(Modifier.weight(1f).fillMaxHeight())
+            lyricsColumn(Modifier.weight(1.1f).fillMaxHeight())
         }
     }
 }

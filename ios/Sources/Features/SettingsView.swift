@@ -56,6 +56,22 @@ struct SettingsView: View {
                     )
                 }
 
+                SectionLabel("外观")
+                Card {
+                    Text("横屏播放页布局").font(.body).foregroundStyle(.white)
+                    Text("选控制栏和歌词各自在左边还是右边，竖屏不受影响。")
+                        .font(.caption).foregroundStyle(.white.opacity(0.5))
+                    Picker("横屏布局", selection: Binding(
+                        get: { store.settings.landscapeLayout },
+                        set: { store.settings.landscapeLayout = $0 }
+                    )) {
+                        Text("从左到右（左控制栏·右歌词）").tag(LandscapeLayout.controlsLeftLyricsRight)
+                        Text("从右到左（左歌词·右控制栏）").tag(LandscapeLayout.lyricsLeftControlsRight)
+                    }
+                    .pickerStyle(.segmented)
+                    .tint(session.accentColor)
+                }
+
                 SectionLabel("歌词")
                 Card {
                     toggleRow(

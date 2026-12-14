@@ -627,6 +627,13 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { settings.save(next) }
     }
 
+    /** 横屏播放页两栏顺序（本机设置）：true 左歌词右控制栏，false 左控制栏右歌词。 */
+    fun setLandscapeLyricsLeft(value: Boolean) {
+        val next = _app.value.copy(isLandscapeLyricsLeft = value)
+        _app.value = next
+        viewModelScope.launch { settings.save(next) }
+    }
+
     // ------------------------------------------------------------------ 应用更新
 
     /** 「启动时自动检查更新」开关。 */

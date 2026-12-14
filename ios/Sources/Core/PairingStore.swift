@@ -14,6 +14,14 @@ struct ServerEntry: Codable, Identifiable, Equatable {
     var address: String { "\(host):\(port)" }
 }
 
+/** 播放页横屏双栏顺序（「设置 - 外观」里选）。 */
+enum LandscapeLayout: Int, Codable {
+    /** 左控制栏、右歌词（默认）。 */
+    case controlsLeftLyricsRight = 0
+    /** 左歌词、右控制栏。 */
+    case lyricsLeftControlsRight = 1
+}
+
 /** 全部本机设置：配对列表 + 本机显示偏好（与 Android 端的 AppSettings 对应）。 */
 struct IOSSettings: Codable, Equatable {
     var servers: [ServerEntry] = []
@@ -21,6 +29,25 @@ struct IOSSettings: Codable, Equatable {
     var showTranslation: Bool = false
     /** 播放页屏幕常亮（UIApplication.isIdleTimerDisabled，只挂在播放页）。 */
     var keepScreenOn: Bool = true
+    /** 横屏播放页两栏顺序，默认左控制栏右歌词。 */
+    var landscapeLayout: LandscapeLayout = .controlsLeftLyricsRight
+
+    private enum CodingKeys: String, CodingKey {
+        case servers, activeId, showTranslation, keepScreenOn, landscapeLayout
+    }
+
+    init() {}
+
+    // 自定义解码：老用户存下来的 JSON 没有新字段，decodeIfPresent 兜默认值，
+    // 否则任一新增字段缺 key 会让整份设置解码失败、配对列表被清空。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        servers = try c.decodeIfPresent([ServerEntry].self, forKey: .servers) ?? []
+        activeId = try c.decodeIfPresent(String.self, forKey: .activeId) ?? ""
+        showTranslation = try c.decodeIfPresent(Bool.self, forKey: .showTranslation) ?? false
+        keepScreenOn = try c.decodeIfPresent(Bool.self, forKey: .keepScreenOn) ?? true
+        landscapeLayout = try c.decodeIfPresent(LandscapeLayout.self, forKey: .landscapeLayout) ?? .controlsLeftLyricsRight
+    }
 }
 
 /** 配对的失败原因：界面直接把 `errorDescription` 显示出来。 */
