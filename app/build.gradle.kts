@@ -14,8 +14,8 @@ android {
         applicationId = "com.minecraftmc22.foliaremote"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 38
-        versionName = "1.10.14"
+        versionCode = 39
+        versionName = "1.11.0"
         vectorDrawables { useSupportLibrary = true }
     }
 

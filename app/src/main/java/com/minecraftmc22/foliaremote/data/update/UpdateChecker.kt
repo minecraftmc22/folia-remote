@@ -52,8 +52,8 @@ object UpdateChecker {
     /** Android 的 tag 形如 `v1.5.2`；iOS 是 `ios-v1.6.1`，必须排除。 */
     private val ANDROID_TAG = Regex("^v\\d+\\.\\d+\\.\\d+$")
 
-    /** 下载目录：放 cache 里，装完由系统/清理策略回收，不占用户可见空间。 */
-    private const val DOWNLOAD_DIR = "updates"
+    /** 下载目录：放 cache 里，装完由系统/清理策略回收，不占用户可见空间。internal：AppStorage 统计/清理也用它。 */
+    internal const val DOWNLOAD_DIR = "updates"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)

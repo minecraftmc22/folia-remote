@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -15,6 +16,20 @@ val RemoteJson = Json {
     ignoreUnknownKeys = true
     isLenient = true
     encodeDefaults = true
+}
+
+/**
+ * 命令编码器：在 [RemoteJson] 基础上省略值为 null 的可选字段。
+ *
+ * 电脑端把「字段存在」当成「这次带了该参数」来判断（例如 together.create 的 maxMembers、
+ * together.playback 的 position）：如果发成 `null`，会被 Number(null)=0 当成有效值。
+ */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+private val CommandJson = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+    encodeDefaults = true
+    explicitNulls = false
 }
 
 /** 歌曲 DTO（与电脑端 remote-bridge 推送的字段一致）。 */
@@ -126,6 +141,29 @@ data class CommandMessage(
     val enqueue: Boolean? = null,
     /** `setLyricStyle` 用：电脑端歌词样式（宿主可视化模式）的 id。 */
     val id: String? = null,
+    /** 一起听：房间号 / 邀请留言 / 房间密码。 */
+    val code: String? = null,
+    val message: String? = null,
+    val password: String? = null,
+    /** 一起听：创建房间的标题、是否公开、人数上限。 */
+    val title: String? = null,
+    val isPublic: Boolean? = null,
+    val maxMembers: Int? = null,
+    /** 一起听：聊天正文。 */
+    val text: String? = null,
+    /** 一起听播放控制：动作（play/pause/seek/next/previous/loop/shuffle）与循环模式。 */
+    val action: String? = null,
+    val mode: String? = null,
+    /** 一起听队列项 id / 移动目标位置 / 取消收藏的 songKey / 收藏的规范歌曲。 */
+    val itemId: String? = null,
+    val toIndex: Int? = null,
+    val songKey: String? = null,
+    val song: TogetherSongDto? = null,
+    /**
+     * 一起听命令的 `position`：`together.queueAdd` 是 "end"/"next"，`together.playback` 的 seek 是秒数。
+     * 同一个 JSON 键承载两种类型，所以用 JsonElement，避免拆成两个同名字段。
+     */
+    val position: JsonElement? = null,
 )
 
 /**
@@ -384,6 +422,260 @@ fun parseStateMessage(text: String): StateMessage? = try {
     null
 }
 
+// ------------------------------------------------------------------ 一起听（模组 1.9.0+ / 手机 1.11.0）
+//
+// 字段与 Canopy-Server protocol.md 的「JES LAN remote protocol extensions (phone App)」一致；
+// 所有 DTO 都给默认值 + ignoreUnknownKeys，兼容电脑端以后加字段。
+
+/** 一起听房间里的规范歌曲（source + id 即 songKey；durationMs / coverUrl 可为空）。 */
+@Serializable
+data class TogetherSongDto(
+    val source: String = "",
+    val id: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    val durationMs: Double? = null,
+    val coverUrl: String? = null,
+) {
+    /** 与协议 songKey(song) 一致：`${source}:${id}`；字段不全时为空串。 */
+    val songKey: String get() = if (source.isNotBlank() && id.isNotBlank()) "$source:$id" else ""
+}
+
+/** 一起听房间成员。 */
+@Serializable
+data class TogetherMemberDto(
+    val id: String = "",
+    val username: String = "",
+    val nickname: String = "",
+    val avatar: String? = null,
+    val online: Boolean = false,
+    val isHost: Boolean = false,
+    val muted: Boolean = false,
+)
+
+/** 队列项 / 收藏项的添加者。 */
+@Serializable
+data class TogetherActorDto(
+    val id: String = "",
+    val nickname: String = "",
+)
+
+/** 一起听房间队列里的一首。 */
+@Serializable
+data class TogetherQueueItemDto(
+    val id: String = "",
+    val song: TogetherSongDto = TogetherSongDto(),
+    val addedBy: TogetherActorDto? = null,
+    val addedAt: Long = 0L,
+)
+
+/** 一起听房间收藏的一首。 */
+@Serializable
+data class TogetherFavoriteDto(
+    val songKey: String = "",
+    val song: TogetherSongDto = TogetherSongDto(),
+    val addedBy: TogetherActorDto? = null,
+    val addedAt: Long = 0L,
+)
+
+/** 一起听聊天消息（kind = "user" 或 "system"）。 */
+@Serializable
+data class TogetherChatMessageDto(
+    val id: String = "",
+    val roomId: String = "",
+    val userId: String = "",
+    val nickname: String = "",
+    val kind: String = "user",
+    val text: String = "",
+    val createdAt: Long = 0L,
+    val deletedAt: Long? = null,
+)
+
+/** 公开房间信息（`room` 的子集，永远不含密码）。 */
+@Serializable
+data class TogetherRoomDto(
+    val id: String = "",
+    val code: String = "",
+    val title: String = "",
+    val isPublic: Boolean = false,
+    val hostId: String = "",
+    val memberCount: Int = 0,
+    val maxMembers: Int = 0,
+    val allowMemberPlayback: Boolean = false,
+    val allowMemberQueue: Boolean = false,
+    val friendsOnly: Boolean = false,
+    val requireApproval: Boolean = false,
+    val hasPassword: Boolean = false,
+    val announcement: String = "",
+    val description: String = "",
+    val cover: String? = null,
+    val themeColor: String = "",
+    val slowModeSec: Int = 0,
+    val createdAt: Long = 0L,
+)
+
+/** 一起听播放锚点（`room.playback` 的形态）。 */
+@Serializable
+data class TogetherPlaybackDto(
+    val song: TogetherSongDto? = null,
+    val state: String = "stopped",
+    val position: Double = 0.0,
+    val duration: Double = 0.0,
+    val loopMode: String = "off",
+    val seq: Int = 0,
+    val at: Long = 0L,
+    val serverTime: Long = 0L,
+)
+
+/** 一起听播放进度小包（`room.tick` 的形态）。 */
+@Serializable
+data class TogetherTickDto(
+    val seq: Int = 0,
+    val state: String = "stopped",
+    val position: Double = 0.0,
+    val duration: Double = 0.0,
+    val loopMode: String = "off",
+    val serverTime: Long = 0L,
+)
+
+/** 房间当前歌曲的歌词元信息（`room.snapshot.lyricsMeta`）。 */
+@Serializable
+data class TogetherLyricsMetaDto(
+    val songKey: String = "",
+    val chunks: Int = 0,
+    val bytes: Int = 0,
+)
+
+/** 公开房间列表里正在播放的歌（只带展示字段）。 */
+@Serializable
+data class TogetherSongRefDto(
+    val title: String = "",
+    val artist: String = "",
+)
+
+/**
+ * 公开房间列表的一项。同时兼容 `/api/rooms/public` 的列表形态（host 对象 + song）
+ * 与完整 room 形态（hostId 等字段），缺的字段走默认值。
+ */
+@Serializable
+data class TogetherPublicRoomDto(
+    val id: String = "",
+    val code: String = "",
+    val title: String = "",
+    val host: TogetherActorDto? = null,
+    val hostId: String = "",
+    val memberCount: Int = 0,
+    val maxMembers: Int = 0,
+    val isPlaying: Boolean = false,
+    val song: TogetherSongRefDto? = null,
+    val hasPassword: Boolean = false,
+    val friendsOnly: Boolean = false,
+    val requireApproval: Boolean = false,
+    val isPublic: Boolean = true,
+    val themeColor: String = "",
+    val cover: String? = null,
+    val createdAt: Long = 0L,
+)
+
+/** `together.room`：房间全量快照（PC 进房 / 状态变化 / 新手机连接时下发）。 */
+@Serializable
+data class TogetherRoomMessage(
+    val kind: String = "together.room",
+    val active: Boolean = false,
+    val room: TogetherRoomDto? = null,
+    val members: List<TogetherMemberDto> = emptyList(),
+    val queue: List<TogetherQueueItemDto> = emptyList(),
+    val favorites: List<TogetherFavoriteDto> = emptyList(),
+    val playback: TogetherPlaybackDto? = null,
+    val canControl: Boolean = false,
+    val canEditQueue: Boolean = false,
+    /** 这台手机背后的电脑账号是不是房主（JES 1.9.0 帧里附带；旧帧缺省按成员处理）。 */
+    val isHost: Boolean = false,
+    val role: String = "",
+    val messages: List<TogetherChatMessageDto> = emptyList(),
+    val lyricsMeta: TogetherLyricsMetaDto? = null,
+)
+
+/** `together.playback`：播放锚点或 1Hz 进度 tick。 */
+@Serializable
+data class TogetherPlaybackMessage(
+    val kind: String = "together.playback",
+    val playback: TogetherPlaybackDto? = null,
+    val tick: TogetherTickDto? = null,
+)
+
+/** `together.queue`：房间队列全量。 */
+@Serializable
+data class TogetherQueueMessage(
+    val kind: String = "together.queue",
+    val queue: List<TogetherQueueItemDto> = emptyList(),
+)
+
+/** `together.favorites`：房间收藏全量。 */
+@Serializable
+data class TogetherFavoritesMessage(
+    val kind: String = "together.favorites",
+    val favorites: List<TogetherFavoriteDto> = emptyList(),
+)
+
+/** `together.chat`：一条新聊天消息。 */
+@Serializable
+data class TogetherChatMessage(
+    val kind: String = "together.chat",
+    val message: TogetherChatMessageDto? = null,
+)
+
+/** `together.chatHistory`：聊天记录全量。 */
+@Serializable
+data class TogetherChatHistoryMessage(
+    val kind: String = "together.chatHistory",
+    val messages: List<TogetherChatMessageDto> = emptyList(),
+)
+
+/** `together.chatClear`：聊天记录被清空。 */
+@Serializable
+data class TogetherChatClearMessage(
+    val kind: String = "together.chatClear",
+)
+
+/** `together.lyrics`：歌词分块（phone 按 songKey + chunkIndex 重组）。 */
+@Serializable
+data class TogetherLyricsMessage(
+    val kind: String = "together.lyrics",
+    val songKey: String = "",
+    val chunkIndex: Int = 0,
+    val chunkCount: Int = 1,
+    val lines: List<LineDto> = emptyList(),
+)
+
+/** `together.search`：一起听里的在线搜索应答（结果字段与 omni 一致）。 */
+@Serializable
+data class TogetherSearchMessage(
+    val kind: String = "together.search",
+    val searchId: String = "",
+    val query: String = "",
+    val providers: List<OmniProviderDto> = emptyList(),
+    val results: List<OmniSongDto> = emptyList(),
+    val error: String = "",
+)
+
+/** `together.publicRooms`：公开房间列表。 */
+@Serializable
+data class TogetherPublicRoomsMessage(
+    val kind: String = "together.publicRooms",
+    val rooms: List<TogetherPublicRoomDto> = emptyList(),
+)
+
+/** `together.error`：一起听命令的错误。 */
+@Serializable
+data class TogetherErrorMessage(
+    val kind: String = "together.error",
+    val error: String = "",
+    val message: String = "",
+    val requestId: String? = null,
+)
+
 /**
  * 电脑端推来的一条消息。必须按 kind 分流：`position` 只带进度，`config` 只带配置，
  * `revoked` 只带原因——拿它们当全量 state 解析会把界面清空。
@@ -405,6 +697,18 @@ sealed interface ServerEvent {
      * 配对还在，但这次不该自动重连——等用户在设置里点「连接」。
      */
     data class Disconnected(val reason: String) : ServerEvent
+    /** 一起听（模组 1.9.0+）：房间快照 / 播放 / 队列 / 收藏 / 聊天 / 歌词 / 搜索 / 公开房间 / 错误。 */
+    data class TogetherRoom(val room: TogetherRoomMessage) : ServerEvent
+    data class TogetherPlayback(val playback: TogetherPlaybackMessage) : ServerEvent
+    data class TogetherQueue(val queue: TogetherQueueMessage) : ServerEvent
+    data class TogetherFavorites(val favorites: TogetherFavoritesMessage) : ServerEvent
+    data class TogetherChat(val chat: TogetherChatMessage) : ServerEvent
+    data class TogetherChatHistory(val history: TogetherChatHistoryMessage) : ServerEvent
+    data class TogetherChatClear(val clear: TogetherChatClearMessage) : ServerEvent
+    data class TogetherLyrics(val lyrics: TogetherLyricsMessage) : ServerEvent
+    data class TogetherSearch(val search: TogetherSearchMessage) : ServerEvent
+    data class TogetherPublicRooms(val rooms: TogetherPublicRoomsMessage) : ServerEvent
+    data class TogetherError(val error: TogetherErrorMessage) : ServerEvent
     data object Unknown : ServerEvent
 }
 
@@ -445,7 +749,22 @@ fun parseServerEvent(text: String): ServerEvent = try {
         "revoked" -> ServerEvent.Revoked((root["reason"] as? JsonPrimitive)?.contentOrNull ?: "revoked")
         // 电脑端主动断开（保留配对）：手机停在未连接，等用户手动点「连接」。
         "disconnected" -> ServerEvent.Disconnected((root["reason"] as? JsonPrimitive)?.contentOrNull ?: "by-host")
-        else -> {
+        // 一起听（模组 1.9.0+）：每类帧单独分流，都不能当 state 解析（会把正在播放的歌清空）。
+        "together.room" -> ServerEvent.TogetherRoom(RemoteJson.decodeFromString<TogetherRoomMessage>(text))
+        "together.playback" -> ServerEvent.TogetherPlayback(RemoteJson.decodeFromString<TogetherPlaybackMessage>(text))
+        "together.queue" -> ServerEvent.TogetherQueue(RemoteJson.decodeFromString<TogetherQueueMessage>(text))
+        "together.favorites" -> ServerEvent.TogetherFavorites(RemoteJson.decodeFromString<TogetherFavoritesMessage>(text))
+        "together.chat" -> ServerEvent.TogetherChat(RemoteJson.decodeFromString<TogetherChatMessage>(text))
+        "together.chatHistory" -> ServerEvent.TogetherChatHistory(RemoteJson.decodeFromString<TogetherChatHistoryMessage>(text))
+        "together.chatClear" -> ServerEvent.TogetherChatClear(RemoteJson.decodeFromString<TogetherChatClearMessage>(text))
+        "together.lyrics" -> ServerEvent.TogetherLyrics(RemoteJson.decodeFromString<TogetherLyricsMessage>(text))
+        "together.search" -> ServerEvent.TogetherSearch(RemoteJson.decodeFromString<TogetherSearchMessage>(text))
+        "together.publicRooms" -> ServerEvent.TogetherPublicRooms(RemoteJson.decodeFromString<TogetherPublicRoomsMessage>(text))
+        "together.error" -> ServerEvent.TogetherError(RemoteJson.decodeFromString<TogetherErrorMessage>(text))
+        // 以后新增的 together.* 帧不能退回 state 解析（会把正在播放的歌清空）。
+        else -> if (kind.startsWith("together.")) {
+            ServerEvent.Unknown
+        } else {
             val message = parseStateMessage(text)
             if (message == null) ServerEvent.Unknown else ServerEvent.Playback(message)
         }
@@ -458,4 +777,4 @@ fun parseServerEvent(text: String): ServerEvent = try {
 fun encodeConfigPatch(patch: ConfigPatch): String = RemoteJson.encodeToString(patch)
 
 /** 把命令序列化成 WS 文本。 */
-fun encodeCommand(command: CommandMessage): String = RemoteJson.encodeToString(command)
+fun encodeCommand(command: CommandMessage): String = CommandJson.encodeToString(command)

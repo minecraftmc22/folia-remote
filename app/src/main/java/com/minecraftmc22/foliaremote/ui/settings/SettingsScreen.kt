@@ -38,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -128,6 +129,7 @@ fun SettingsScreen(
     onAddPair: () -> Unit,
     onOpenSmtc: () -> Unit,
     onOpenPhoneSmtc: () -> Unit,
+    onOpenTogether: () -> Unit,
     onOpenAbout: () -> Unit,
 ) {
     val app by vm.app.collectAsStateWithLifecycle()
@@ -275,6 +277,24 @@ fun SettingsScreen(
             }
         }
 
+        SectionLabel("一起听")
+        SettingsCard {
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onOpenTogether),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("一起听", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "通过配对的电脑加入或创建一起听房间：控制播放、点歌、聊天与收藏（需要 JES 1.9.0+）",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text("›", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.titleLarge)
+            }
+        }
+
         SectionLabel("外观")
         SettingsCard {
             Text("横屏播放页布局", color = Color.White, style = MaterialTheme.typography.bodyLarge)
@@ -392,6 +412,28 @@ fun SettingsScreen(
                 }
                 Text("查看", color = Color(0xFF9CC4FF), style = MaterialTheme.typography.bodyMedium)
             }
+        }
+
+        SectionLabel("存储")
+        SettingsCard {
+            val storage by vm.storage.collectAsStateWithLifecycle()
+            LaunchedEffect(Unit) { vm.refreshStorageUsage() }
+            StorageRow("封面图片缓存", storage?.imageCache)
+            StorageRow("更新安装包", storage?.updates)
+            StorageRow("连接诊断日志", storage?.diagnosticsLog)
+            OutlinedButton(
+                onClick = {
+                    vm.clearStorageCaches { freed, skipped ->
+                        val text = if (skipped) {
+                            "已清理 ${formatBytes(freed)}（正在下载更新，安装包保留）"
+                        } else {
+                            "已清理 ${formatBytes(freed)}"
+                        }
+                        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("清理存储") }
         }
 
         SectionLabel("歌词")
@@ -648,6 +690,28 @@ private val KEEP_ALIVE_STEPS = listOf(
     "睡眠待机优化" to "设置 → 电池 → 省电设置 → 睡眠待机优化 → 关闭（开着时长时间不亮屏会冻结后台）。",
     "后台任务加锁" to "打开多任务（最近任务）→ 应用卡片顶部中间菜单键 → 锁定，防止一键清理把后台划掉。",
 )
+
+/** 存储页的一行占用：名称 + 当前大小（还没统计出来时先显示「…」）。 */
+@Composable
+private fun StorageRow(label: String, bytes: Long?) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            bytes?.let { formatBytes(it) } ?: "…",
+            color = Color.White.copy(alpha = 0.6f),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+/** 字节数转人话：0 显示「0 B」，之后 KB / MB / GB，一位小数（GB 两位）。 */
+private fun formatBytes(bytes: Long): String = when {
+    bytes <= 0 -> "0 B"
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
+    bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(bytes / 1048576.0)
+    else -> "%.2f GB".format(bytes / 1073741824.0)
+}
 
 private fun connectionLabel(connection: ConnectionState): String = when (connection) {
     is ConnectionState.Connected -> "已连接"

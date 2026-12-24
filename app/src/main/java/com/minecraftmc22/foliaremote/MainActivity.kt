@@ -46,6 +46,7 @@ import com.minecraftmc22.foliaremote.ui.settings.AboutScreen
 import com.minecraftmc22.foliaremote.ui.settings.PhoneSmtcScreen
 import com.minecraftmc22.foliaremote.ui.settings.SettingsScreen
 import com.minecraftmc22.foliaremote.ui.settings.SmtcScreen
+import com.minecraftmc22.foliaremote.ui.together.TogetherScreen
 import com.minecraftmc22.foliaremote.ui.theme.FoliaRemoteTheme
 import com.minecraftmc22.foliaremote.ui.theme.LocalAccent
 import com.minecraftmc22.foliaremote.ui.update.UpdateDialog
@@ -192,8 +193,12 @@ class MainActivity : ComponentActivity() {
                                 onAddPair = { navController.navigate("pair") },
                                 onOpenSmtc = { navController.navigate("smtc") },
                                 onOpenPhoneSmtc = { navController.navigate("phoneSmtc") },
+                                onOpenTogether = { navController.navigate("together") },
                                 onOpenAbout = { navController.navigate("about") },
                             )
+                        }
+                        composable("together") {
+                            TogetherScreen(vm = vm, onBack = { navController.popBackStack() })
                         }
                         composable("smtc") {
                             SmtcScreen(vm, onBack = { navController.popBackStack() })

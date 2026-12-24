@@ -56,6 +56,18 @@ object ConnectionLog {
         }
     }
 
+    /** 供设置 → 存储统计占用；返回日志文件字节数（不存在算 0）。 */
+    @Synchronized
+    fun size(): Long {
+        val context = appContext ?: return 0
+        return try {
+            val file = File(context.filesDir, FILE_NAME)
+            if (file.exists()) file.length() else 0
+        } catch (_: Exception) {
+            0
+        }
+    }
+
     @Synchronized
     fun clear() {
         val context = appContext ?: return

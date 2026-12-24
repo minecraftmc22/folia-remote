@@ -11,6 +11,7 @@ struct HomeView: View {
     @State private var showQueue = false
     @State private var showSettings = false
     @State private var showLyricStyles = false
+    @State private var showTogether = false
     @ObservedObject private var updater = UpdateManager.shared
 
     private var playing: Bool { session.playbackState == "playing" }
@@ -71,6 +72,9 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showSettings) {
             SettingsView(store: store, session: session)
+        }
+        .sheet(isPresented: $showTogether) {
+            TogetherView(session: session)
         }
     }
 
@@ -159,6 +163,11 @@ struct HomeView: View {
                 session.send(.lyricStyles)
             } label: {
                 Label("样式", systemImage: "paintpalette")
+            }
+            Button {
+                showTogether = true
+            } label: {
+                Label(session.togetherUnread > 0 ? "一起听（\(session.togetherUnread)）" : "一起听", systemImage: "person.2")
             }
             Button {
                 showSettings = true
@@ -334,17 +343,29 @@ struct HomeView: View {
                 showLyricStyles = true
                 session.send(.lyricStyles)
             }
+            linkButton("person.2", "一起听", badge: session.togetherUnread) { showTogether = true }
             linkButton("gearshape", "设置") { showSettings = true }
         }
     }
 
-    private func linkButton(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+    private func linkButton(_ icon: String, _ label: String, badge: Int = 0, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: icon).font(.title3)
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: icon).font(.title3)
+                    if badge > 0 {
+                        Text("\(min(badge, 99))")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Theme.danger, in: Capsule())
+                            .offset(x: 10, y: -5)
+                    }
+                }
                 Text(label).font(.caption2)
             }
-            .foregroundStyle(.white)
+            .foregroundColor(.white)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))

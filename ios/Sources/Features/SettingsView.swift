@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 /** 设置页：电脑列表（切换 / 取消配对）、本机偏好（常亮 / 译文）、SMTC 编排入口、关于。 */
@@ -13,6 +14,7 @@ struct SettingsView: View {
     @State private var showRemoveAlert = false
     @State private var showAddPair = false
     @State private var showEditor = false
+    @State private var showTogether = false
     /** 正在改备注的那台电脑；非 nil 时弹备注编辑页。 */
     @State private var noteTarget: ServerEntry?
     @State private var noteText = ""
@@ -20,6 +22,8 @@ struct SettingsView: View {
     /// showSheet 被两处绑定、两个 sheet 同时弹导致 UIKit 崩。
     @State private var showUpdateSheet = false
     @ObservedObject private var updater = UpdateManager.shared
+    /// 设置 → 存储的缓存占用（URLCache 磁盘用量，字节）；onAppear 和清理后各刷一次。
+    @State private var cacheBytes = 0
 
     var body: some View {
         NavigationView {
@@ -96,6 +100,30 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                 }
 
+                SectionLabel("一起听")
+                Card {
+                    Button {
+                        showTogether = true
+                    } label: {
+                        Row(title: "一起听", detail: "通过这台电脑加入房间、同步播放、点歌与聊天", trailing: {
+                            AnyView(
+                                HStack(spacing: 6) {
+                                    if session.togetherUnread > 0 {
+                                        Text("\(min(session.togetherUnread, 99))")
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Theme.danger, in: Capsule())
+                                    }
+                                    Text("›").foregroundStyle(.white.opacity(0.5)).font(.title3)
+                                }
+                            )
+                        })
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 SectionLabel("诊断")
                 Card {
                     VStack(alignment: .leading, spacing: 4) {
@@ -109,6 +137,23 @@ struct SettingsView: View {
                             )
                         Text("连接电脑且在播放时，控制中心应显示这首歌。这里若不是「播放中」，说明占位没起来——控制中心一定不会显示。")
                             .font(.caption2).foregroundStyle(.white.opacity(0.4))
+                    }
+                }
+
+                SectionLabel("存储")
+                Card {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("缓存占用 \(Self.formatBytes(cacheBytes))").font(.body).foregroundStyle(.white)
+                        Text("封面等网络缓存；清理不影响配对的电脑与本机设置。")
+                            .font(.caption).foregroundStyle(.white.opacity(0.5))
+                        Button {
+                            URLCache.shared.removeAllCachedResponses()
+                            cacheBytes = URLCache.shared.currentDiskUsage
+                        } label: {
+                            Text("清理存储").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(session.accentColor)
                     }
                 }
 
@@ -151,6 +196,9 @@ struct SettingsView: View {
             .sheet(isPresented: $showEditor) {
                 SmtcEditorView(session: session)
             }
+            .sheet(isPresented: $showTogether) {
+                TogetherView(session: session)
+            }
             // 更新弹窗（设置页自己这一份，见 showUpdateSheet 的注释）。
             .sheet(isPresented: $showUpdateSheet) {
                 if case .available(let info) = updater.state {
@@ -167,6 +215,7 @@ struct SettingsView: View {
             }
             // 添加或删掉电脑后回主界面（新电脑立即连接、删除后不再停在空列表上）。
             .onChange(of: store.settings.servers.count) { _ in dismiss() }
+            .onAppear { cacheBytes = URLCache.shared.currentDiskUsage }
             .alert("取消配对", isPresented: $showRemoveAlert) {
                 Button("取消配对", role: .destructive) {
                     if let entry = pendingRemove {
@@ -189,6 +238,17 @@ struct SettingsView: View {
     private var updateRowTitle: String {
         if case .available(let info) = updater.state { return "发现新版本 \(info.version)" }
         return "检查更新"
+    }
+
+    /** 字节数转人话：0 显示「0 B」，之后 KB / MB / GB，一位小数（GB 两位）。 */
+    private static func formatBytes(_ bytes: Int) -> String {
+        switch bytes {
+        case ..<0: return "0 B"
+        case 0..<1024: return "\(bytes) B"
+        case 1024..<(1024 * 1024): return String(format: "%.1f KB", Double(bytes) / 1024)
+        case (1024 * 1024)..<(1024 * 1024 * 1024): return String(format: "%.1f MB", Double(bytes) / (1024 * 1024))
+        default: return String(format: "%.2f GB", Double(bytes) / (1024 * 1024 * 1024))
+        }
     }
 
     private var updateRowDetail: String {

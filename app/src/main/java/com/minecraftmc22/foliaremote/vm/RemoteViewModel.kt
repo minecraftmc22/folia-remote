@@ -7,11 +7,13 @@ import androidx.lifecycle.viewModelScope
 import com.minecraftmc22.foliaremote.data.discovery.DiscoveredComputer
 import com.minecraftmc22.foliaremote.data.discovery.LanDiscovery
 import com.minecraftmc22.foliaremote.data.local.AppSettings
+import com.minecraftmc22.foliaremote.data.local.AppStorage
 import com.minecraftmc22.foliaremote.data.local.ServerEntry
 import com.minecraftmc22.foliaremote.data.local.SettingsStore
 import com.minecraftmc22.foliaremote.data.protocol.CommandMessage
 import com.minecraftmc22.foliaremote.data.protocol.ConfigMessage
 import com.minecraftmc22.foliaremote.data.protocol.ConfigPatch
+import com.minecraftmc22.foliaremote.data.protocol.LineDto
 import com.minecraftmc22.foliaremote.data.protocol.LyricStylesMessage
 import com.minecraftmc22.foliaremote.data.protocol.OmniMessage
 import com.minecraftmc22.foliaremote.data.protocol.PhoneLinesDto
@@ -21,6 +23,19 @@ import com.minecraftmc22.foliaremote.data.protocol.QueueMessage
 import com.minecraftmc22.foliaremote.data.protocol.ServerEvent
 import com.minecraftmc22.foliaremote.data.protocol.SongDto
 import com.minecraftmc22.foliaremote.data.protocol.DEFAULT_ACCENT
+import com.minecraftmc22.foliaremote.data.protocol.TogetherChatMessageDto
+import com.minecraftmc22.foliaremote.data.protocol.TogetherFavoriteDto
+import com.minecraftmc22.foliaremote.data.protocol.TogetherLyricsMessage
+import com.minecraftmc22.foliaremote.data.protocol.TogetherLyricsMetaDto
+import com.minecraftmc22.foliaremote.data.protocol.TogetherMemberDto
+import com.minecraftmc22.foliaremote.data.protocol.TogetherPlaybackDto
+import com.minecraftmc22.foliaremote.data.protocol.TogetherPlaybackMessage
+import com.minecraftmc22.foliaremote.data.protocol.TogetherPublicRoomDto
+import com.minecraftmc22.foliaremote.data.protocol.TogetherQueueItemDto
+import com.minecraftmc22.foliaremote.data.protocol.TogetherRoomDto
+import com.minecraftmc22.foliaremote.data.protocol.TogetherRoomMessage
+import com.minecraftmc22.foliaremote.data.protocol.TogetherSearchMessage
+import com.minecraftmc22.foliaremote.data.protocol.TogetherSongDto
 import com.minecraftmc22.foliaremote.data.remote.ConnectionState
 import com.minecraftmc22.foliaremote.data.update.UpdateChecker
 import com.minecraftmc22.foliaremote.data.update.UpdateInfo
@@ -34,10 +49,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 import java.util.UUID
 
@@ -79,6 +97,39 @@ data class PlayerUiState(
 data class AppNotice(val text: String, val at: Long = System.currentTimeMillis())
 
 /**
+ * 一起听房间状态：电脑端推送的房间快照（`together.room`）里与成员、播放、权限有关的部分。
+ *
+ * `playbackAtMs` 是收到播放帧时的本机时间——房间里的 `serverTime` 是服务器时钟，
+ * 与手机时钟可能有偏差，进度插值用本机收帧时间更稳。
+ */
+data class TogetherRoomState(
+    val active: Boolean = false,
+    val room: TogetherRoomDto? = null,
+    val members: List<TogetherMemberDto> = emptyList(),
+    val playback: TogetherPlaybackDto? = null,
+    val playbackAtMs: Long = 0L,
+    val canControl: Boolean = false,
+    val canEditQueue: Boolean = false,
+    /** 电脑端账号是不是房主（JES 的 together.room 附带 isHost / role）。 */
+    val isHost: Boolean = false,
+    val role: String = "",
+)
+
+/** 一起听房间的队列 / 收藏 / 聊天 / 歌词元信息（分别由各帧更新）。 */
+data class TogetherDataState(
+    val queue: List<TogetherQueueItemDto> = emptyList(),
+    val favorites: List<TogetherFavoriteDto> = emptyList(),
+    val messages: List<TogetherChatMessageDto> = emptyList(),
+    val lyricsMeta: TogetherLyricsMetaDto? = null,
+)
+
+/** 一起听歌词：按 songKey 把分块拼成完整行。 */
+data class TogetherLyricsState(
+    val songKey: String = "",
+    val lines: List<LineDto> = emptyList(),
+)
+
+/**
  * 应用内更新的状态。
  *
  * `info` 只在「确实有比本机新的版本」时才非空——UI 不用自己再比一次版本号，
@@ -109,6 +160,11 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _ui: StateFlow<PlayerUiState>
     val ui: StateFlow<PlayerUiState> get() = _ui
+
+    /**
+     * 只保留连接状态（已去重）：一起听页按它禁用操作，不会跟着播放页 5Hz 的进度更新反复重组。
+     */
+    val connection: StateFlow<ConnectionState>
 
     /** 配对过的电脑列表 + 当前用的那台。 */
     private val _app = MutableStateFlow(AppSettings())
@@ -143,12 +199,48 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     private val _lyricStyles = MutableStateFlow<LyricStylesMessage?>(null)
     val lyricStyles: StateFlow<LyricStylesMessage?> = _lyricStyles.asStateFlow()
 
+    // ------------------------------------------------------------------ 一起听（1.11.0）
+
+    /** 一起听：当前房间 + 成员 + 播放锚点 + 权限；null 表示还没收到过房间帧。 */
+    private val _togetherRoom = MutableStateFlow<TogetherRoomState?>(null)
+    val togetherRoom: StateFlow<TogetherRoomState?> = _togetherRoom.asStateFlow()
+
+    /** 一起听：房间队列 / 收藏 / 聊天 / 歌词元信息。 */
+    private val _togetherData = MutableStateFlow(TogetherDataState())
+    val togetherData: StateFlow<TogetherDataState> = _togetherData.asStateFlow()
+
+    /** 一起听：最近一次搜索应答。 */
+    private val _togetherSearch = MutableStateFlow<TogetherSearchMessage?>(null)
+    val togetherSearch: StateFlow<TogetherSearchMessage?> = _togetherSearch.asStateFlow()
+
+    /** 一起听：当前歌曲的歌词（分块拼好后的完整行）。 */
+    private val _togetherLyrics = MutableStateFlow<TogetherLyricsState?>(null)
+    val togetherLyrics: StateFlow<TogetherLyricsState?> = _togetherLyrics.asStateFlow()
+
+    /** 一起听：公开房间列表；null 表示还没向电脑端要过。 */
+    private val _togetherPublicRooms = MutableStateFlow<List<TogetherPublicRoomDto>?>(null)
+    val togetherPublicRooms: StateFlow<List<TogetherPublicRoomDto>?> = _togetherPublicRooms.asStateFlow()
+
+    /** 一起听：电脑端回的错误（已映射成中文提示）；null 表示没有。 */
+    private val _togetherError = MutableStateFlow<String?>(null)
+    val togetherError: StateFlow<String?> = _togetherError.asStateFlow()
+
+    /** 一起听歌词分块缓存：songKey -> (chunkIndex -> lines)。 */
+    private val lyricsChunks = mutableMapOf<String, MutableMap<Int, List<LineDto>>>()
+    private val lyricsChunkCounts = mutableMapOf<String, Int>()
+    /** 最近一次请求歌词的 songKey，用于分块拼好后判断该不该显示以及切换歌曲时去重。 */
+    private var lyricsRequestedKey = ""
+
     /** 应用内更新（查版本、下载、安装）。 */
     private val _update = MutableStateFlow(UpdateState())
     val update: StateFlow<UpdateState> = _update.asStateFlow()
 
     private val _notice = MutableStateFlow<AppNotice?>(null)
     val notice: StateFlow<AppNotice?> = _notice.asStateFlow()
+
+    /** 设置 → 存储：最近一次统计的三类可清理占用；null 表示还没统计过。 */
+    private val _storage = MutableStateFlow<AppStorage.StorageUsage?>(null)
+    val storage: StateFlow<AppStorage.StorageUsage?> = _storage.asStateFlow()
 
     /** 窗口穿透/置顶：本机 UI 状态，真值以电脑端回推为准。 */
     private data class WindowExtras(
@@ -170,6 +262,10 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         // 连接、后台看门狗、通知刷新都在进程级单例里：Activity 在后台被回收后依然照常收帧换歌。
         PlaybackEngine.ensure(getApplication())
         PlaybackEngine.attach(::onEngineEvent)
+        connection = PlaybackEngine.snapshot
+            .map { it.connection }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlaybackEngine.snapshot.value.connection)
         _ui = combine(PlaybackEngine.snapshot, _window) { s, w ->
             PlayerUiState(
                 song = s.song,
@@ -302,6 +398,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         _queue.value = null
         _queueCovers.value = emptyMap()
         _window.value = WindowExtras()
+        resetTogether()
         PlaybackEngine.connectTo(server)
     }
 
@@ -311,6 +408,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         _queue.value = null
         _queueCovers.value = emptyMap()
         _window.value = WindowExtras()
+        resetTogether()
     }
 
     /**
@@ -325,11 +423,37 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         _queue.value = null
         _queueCovers.value = emptyMap()
         _window.value = WindowExtras()
+        resetTogether()
         _notice.value = AppNotice("已断开连接，点「连接」可重新连上")
     }
 
     fun clearNotice() {
         _notice.value = null
+    }
+
+    // ------------------------------------------------------------------ 存储清理
+
+    /** 统计设置 → 存储页显示的三类占用（封面缓存 / 更新安装包 / 连接诊断日志）。 */
+    fun refreshStorageUsage() {
+        viewModelScope.launch {
+            _storage.value = AppStorage.usage(getApplication())
+        }
+    }
+
+    /**
+     * 清掉全部缓存类占用（配对与设置不动）。正在下载更新包时跳过 updates 目录，
+     * 免得把正在写的 .part 删掉；已下好的成品包会被一并清掉，引用也置空。
+     * `onResult(freedBytes, skippedUpdates)` 在清理完成后回到主线程回调，
+     * 跳过安装包时 freedBytes 不把 updates 目录算进去，别虚报释放量。
+     */
+    fun clearStorageCaches(onResult: (freed: Long, skippedUpdates: Boolean) -> Unit) {
+        val downloading = _update.value.downloading
+        viewModelScope.launch {
+            val before = AppStorage.clearAllCaches(getApplication(), skipUpdates = downloading)
+            if (!downloading) downloadedApk = null
+            _storage.value = AppStorage.usage(getApplication())
+            onResult(if (downloading) before.total - before.updates else before.total, downloading)
+        }
     }
 
     // ------------------------------------------------------------------ 消息分流
@@ -375,12 +499,309 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
             is ServerEvent.Disconnected -> onHostDisconnected()
             is ServerEvent.Omni -> _omni.value = event.omni
             is ServerEvent.LyricStyles -> _lyricStyles.value = event.styles
+            // 一起听（模组 1.9.0+）
+            is ServerEvent.TogetherRoom -> onTogetherRoom(event.room)
+            is ServerEvent.TogetherPlayback -> onTogetherPlayback(event.playback)
+            is ServerEvent.TogetherQueue -> _togetherData.value = _togetherData.value.copy(queue = event.queue.queue)
+            is ServerEvent.TogetherFavorites -> _togetherData.value = _togetherData.value.copy(favorites = event.favorites.favorites)
+            is ServerEvent.TogetherChat -> event.chat.message?.let { message ->
+                val current = _togetherData.value.messages
+                val exists = message.id.isNotBlank() && current.any { it.id == message.id }
+                if (!exists) {
+                    _togetherData.value = _togetherData.value.copy(
+                        messages = (current + message).takeLast(TOGETHER_CHAT_KEEP),
+                    )
+                }
+            }
+            is ServerEvent.TogetherChatHistory -> _togetherData.value = _togetherData.value.copy(messages = event.history.messages)
+            is ServerEvent.TogetherChatClear -> _togetherData.value = _togetherData.value.copy(messages = emptyList())
+            is ServerEvent.TogetherLyrics -> onTogetherLyricsChunk(event.lyrics)
+            is ServerEvent.TogetherSearch -> _togetherSearch.value = event.search
+            is ServerEvent.TogetherPublicRooms -> _togetherPublicRooms.value = event.rooms.rooms
+            is ServerEvent.TogetherError -> onTogetherError(event.error.error, event.error.message)
             ServerEvent.Unknown -> Unit
             else -> Unit
         }
     }
 
+    // ------------------------------------------------------------------ 一起听事件处理
+
+    /** 把房间快照拆成房间状态（成员/播放/权限）与数据状态（队列/收藏/聊天/歌词元信息）。 */
+    private fun onTogetherRoom(message: TogetherRoomMessage) {
+        val incomingRoom = message.room
+        // active 但缺 room 对象按不在房间处理：不能让界面停在「正在读取房间」。
+        if (!message.active || incomingRoom == null) {
+            _togetherRoom.value = TogetherRoomState(active = false)
+            _togetherData.value = TogetherDataState()
+            clearTogetherRoomScopedState()
+            return
+        }
+        val previous = _togetherRoom.value
+        val now = System.currentTimeMillis()
+        val roomChanged = previous?.room?.id != incomingRoom.id
+        if (roomChanged) {
+            // 换房间：上一间的歌词/搜索/错误都不能带过来。
+            clearTogetherRoomScopedState()
+        }
+        // 成功拿到当前房间的快照：清掉上一轮操作留下的错误提示。
+        _togetherError.value = null
+
+        // JES 的 together.room 带的是电脑端缓存的上一帧锚点，实时进度在 room.tick 里：
+        // 同一锚点（seq / 歌曲 / 状态都没变）时绝不能拿它覆盖，否则每次房间帧进度都会跳回去。
+        val currentPlayback = previous?.playback
+        val currentPlaybackAtMs = previous?.playbackAtMs ?: 0L
+        val incomingPlayback = message.playback
+        val nextPlayback: TogetherPlaybackDto?
+        val nextPlaybackAtMs: Long
+        when {
+            incomingPlayback != null -> {
+                if (roomChanged || shouldAdoptTogetherPlayback(incomingPlayback, currentPlayback)) {
+                    nextPlayback = incomingPlayback
+                    nextPlaybackAtMs = now
+                } else {
+                    // 保留当前锚点（可能已经合并了更新的 tick）与本地插值基准。
+                    nextPlayback = currentPlayback
+                    nextPlaybackAtMs = currentPlaybackAtMs
+                }
+            }
+            roomChanged || currentPlayback != null -> {
+                nextPlayback = null
+                nextPlaybackAtMs = 0L
+            }
+            else -> {
+                nextPlayback = currentPlayback
+                nextPlaybackAtMs = currentPlaybackAtMs
+            }
+        }
+        _togetherRoom.value = TogetherRoomState(
+            active = true,
+            room = incomingRoom,
+            members = message.members,
+            playback = nextPlayback,
+            playbackAtMs = nextPlaybackAtMs,
+            canControl = message.canControl,
+            canEditQueue = message.canEditQueue,
+            isHost = message.isHost || message.role == "host",
+            role = message.role,
+        )
+        _togetherData.value = TogetherDataState(
+            queue = message.queue,
+            favorites = message.favorites,
+            messages = message.messages,
+            lyricsMeta = message.lyricsMeta,
+        )
+        val songKey = nextPlayback?.song?.songKey.orEmpty()
+        if (songKey.isNotBlank() && songKey != lyricsRequestedKey) {
+            requestTogetherLyricsInternal(songKey)
+        }
+    }
+
+    /**
+     * 房间快照里的播放锚点要不要覆盖当前播放状态。
+     *
+     * 同一 seq / 歌曲 / 状态时保留当前锚点/合并后的 tick 与本地插值基准；seq 两边都有时
+     * 还要挡掉 seq 更小的乱序旧锚点；缺 seq 时退回比较 songKey 与 state。
+     */
+    private fun shouldAdoptTogetherPlayback(
+        incoming: TogetherPlaybackDto,
+        current: TogetherPlaybackDto?,
+    ): Boolean {
+        if (current == null) return true
+        if (incoming.seq > 0 && current.seq > 0) {
+            if (incoming.seq < current.seq) return false
+            if (incoming.seq > current.seq) return true
+        }
+        val incomingKey = incoming.song?.songKey.orEmpty()
+        val currentKey = current.song?.songKey.orEmpty()
+        if (incomingKey != currentKey) return true
+        return incoming.state != current.state
+    }
+
+    /**
+     * 播放锚点或 1Hz tick：tick 只更新状态/位置/时长/循环模式，保留已有歌曲。
+     *
+     * 电脑端的 tick 帧同时带旧的 `playback` 锚点和新 `tick`，所以有 tick 时以 tick 为准；
+     * 没有房间对象时不处理播放帧，避免凭空造出一个 active 但 room 为空的房间状态。
+     */
+    private fun onTogetherPlayback(message: TogetherPlaybackMessage) {
+        val current = _togetherRoom.value
+        if (current == null || !current.active || current.room == null) return
+        val tick = message.tick
+        val anchor = message.playback
+        // 乱序旧帧：tick 与锚点都旧于当前锚点时直接丢（seq 为 0 视为未填）。
+        if (tick != null) {
+            val currentSeq = current.playback?.seq ?: 0
+            val frameSeq = maxOf(tick.seq, anchor?.seq ?: 0)
+            if (frameSeq > 0 && currentSeq > 0 && frameSeq < currentSeq) return
+        }
+        val now = System.currentTimeMillis()
+        val previousSongKey = current.playback?.song?.songKey.orEmpty()
+        val nextPlayback: TogetherPlaybackDto = when {
+            tick != null -> {
+                val base = when {
+                    anchor != null && shouldAdoptTogetherPlayback(anchor, current.playback) -> anchor
+                    else -> current.playback ?: anchor
+                }
+                if (base == null) {
+                    TogetherPlaybackDto(
+                        song = null,
+                        state = tick.state,
+                        position = tick.position,
+                        duration = tick.duration,
+                        loopMode = tick.loopMode,
+                        seq = tick.seq,
+                        at = tick.serverTime,
+                        serverTime = tick.serverTime,
+                    )
+                } else {
+                    base.copy(
+                        state = tick.state,
+                        position = tick.position,
+                        duration = tick.duration,
+                        loopMode = tick.loopMode,
+                        seq = if (tick.seq != 0) tick.seq else base.seq,
+                        at = tick.serverTime,
+                        serverTime = tick.serverTime,
+                    )
+                }
+            }
+            anchor != null -> {
+                if (!shouldAdoptTogetherPlayback(anchor, current.playback)) return
+                anchor
+            }
+            else -> return
+        }
+        _togetherRoom.value = current.copy(playback = nextPlayback, playbackAtMs = now)
+        // 换了歌自动拉一次歌词（同一首歌只拉一次）。
+        val songKey = nextPlayback.song?.songKey.orEmpty()
+        if (songKey.isNotBlank() && songKey != previousSongKey && songKey != lyricsRequestedKey) {
+            requestTogetherLyricsInternal(songKey)
+        }
+    }
+
+    /**
+     * 歌词分块：按 songKey + chunkIndex 累积，收齐 0..<chunkCount 后拼成完整行。
+     * 分片总数变化时丢掉旧的半截；拼完后清掉缓存，避免旧分片和新歌词混在一起。
+     */
+    private fun onTogetherLyricsChunk(message: TogetherLyricsMessage) {
+        val songKey = message.songKey
+        if (songKey.isBlank()) return
+        val currentKey = _togetherRoom.value?.playback?.song?.songKey.orEmpty()
+        // 已经换歌/重新请求的旧分片直接丢掉，避免把上一首的歌词拼进来。
+        if (songKey != currentKey && songKey != lyricsRequestedKey) return
+        val total = message.chunkCount.coerceAtLeast(1)
+        val index = message.chunkIndex
+        if (index < 0 || index >= total) return
+        if (total <= 1) {
+            // 没有分片字段或只有一片：按整份歌词直接应用。
+            synchronized(lyricsChunks) {
+                lyricsChunks.remove(songKey)
+                lyricsChunkCounts.remove(songKey)
+            }
+            _togetherLyrics.value = TogetherLyricsState(songKey = songKey, lines = message.lines)
+            return
+        }
+        var complete: List<LineDto>? = null
+        synchronized(lyricsChunks) {
+            val storedTotal = lyricsChunkCounts[songKey]
+            if (storedTotal != null && storedTotal != total) {
+                // 同一首歌的分片总数变了（歌词更新/重新分片）：丢掉旧的半截，避免两套分片混拼。
+                lyricsChunks.remove(songKey)
+            }
+            lyricsChunkCounts[songKey] = total
+            val chunks = lyricsChunks.getOrPut(songKey) { mutableMapOf() }
+            chunks[index] = message.lines
+            if ((0 until total).all { chunks.containsKey(it) }) {
+                val all = ArrayList<LineDto>()
+                for (i in 0 until total) all.addAll(chunks[i].orEmpty())
+                complete = all
+                lyricsChunks.remove(songKey)
+                lyricsChunkCounts.remove(songKey)
+            }
+        }
+        val lines = complete ?: return
+        _togetherLyrics.value = TogetherLyricsState(songKey = songKey, lines = lines)
+    }
+
+    /** 错误帧：歌词找不到不弹全局错误（歌词页自己会显示空结果），其余映射成中文提示。 */
+    private fun onTogetherError(code: String, detail: String) {
+        if (code == "lyrics-not-found") {
+            val key = lyricsRequestedKey
+            if (key.isNotBlank()) {
+                synchronized(lyricsChunks) {
+                    lyricsChunks.remove(key)
+                    lyricsChunkCounts.remove(key)
+                }
+                _togetherLyrics.value = TogetherLyricsState(songKey = key, lines = emptyList())
+            }
+            return
+        }
+        _togetherError.value = togetherErrorText(code, detail)
+    }
+
+    private fun togetherErrorText(code: String, detail: String): String {
+        val label = when (code) {
+            "room-not-found" -> "房间不存在或已关闭"
+            "room-closed" -> "房间已关闭"
+            "room-full" -> "房间人数已满"
+            "room-banned" -> "你已被这个房间封禁"
+            "password-required" -> "这个房间需要密码"
+            "wrong-password" -> "房间密码不对"
+            "friends-only" -> "这是仅好友可加入的房间"
+            "approval-required" -> "已提交加入申请，等待房主同意"
+            "already-member" -> "你已经在这个房间里了"
+            "muted" -> "你已被禁言"
+            "slow-mode" -> "慢速模式下还不能发言"
+            "sensitive-word" -> "消息包含敏感词"
+            "blocked" -> "消息被拦截（可能包含敏感词）"
+            "queue-full" -> "队列已满"
+            "queue-empty" -> "房间队列是空的"
+            "invalid-song" -> "这首歌不能加入队列"
+            "playback-not-allowed" -> "没有播放控制权限"
+            "queue-not-allowed" -> "没有修改队列的权限"
+            "lyrics-not-found" -> "这首歌暂时没有歌词"
+            "invalid-max-members" -> "人数上限需要在 2 到 50 之间"
+            "invalid-arguments" -> "参数不正确"
+            "not-member" -> "你不在这个房间里"
+            "not-host" -> "只有房主可以这样做"
+            "forbidden" -> "没有权限"
+            "unauthorized" -> "电脑端一起听账号未登录"
+            "not-found" -> "找不到对应内容"
+            "unavailable" -> "电脑端一起听服务不可用（请检查 JES 一起听登录）"
+            "disabled" -> "电脑端没有开启一起听（需要模组 1.9.0+）"
+            "rate-limited" -> "操作太频繁，请稍后再试"
+            "omni-unavailable" -> "电脑端不支持在线搜索（需要模组 1.9.0+）"
+            "disconnected" -> "电脑端一起听连接已断开"
+            "rpc-unavailable" -> "电脑端模组版本过旧（需要 JES 1.9.0+）"
+            "timeout" -> "电脑端响应超时"
+            "not-in-room" -> "你不在房间里"
+            else -> code.ifBlank { "操作失败" }
+        }
+        return if (detail.isBlank()) label else "$label（$detail）"
+    }
+
+    /** 清掉与当前房间绑定的歌词/搜索/分片状态（换房/离房/断开时用），保留公开房间列表与错误提示。 */
+    private fun clearTogetherRoomScopedState() {
+        _togetherLyrics.value = null
+        _togetherSearch.value = null
+        synchronized(lyricsChunks) {
+            lyricsChunks.clear()
+            lyricsChunkCounts.clear()
+        }
+        lyricsRequestedKey = ""
+    }
+
+    /** 断开 / 切换电脑时清空所有一起听状态，避免把上一台的房间带过去。 */
+    private fun resetTogether() {
+        _togetherRoom.value = null
+        _togetherData.value = TogetherDataState()
+        clearTogetherRoomScopedState()
+        _togetherPublicRooms.value = null
+        _togetherError.value = null
+    }
+
     /** 电脑端把本机从设备表里删掉了：清掉这台电脑的配对，回配对页。 */    private fun onRevoked(reason: String) {
+        resetTogether()
         val active = _app.value.active ?: return
         viewModelScope.launch(Dispatchers.Main) {
             val current = _app.value
@@ -412,6 +833,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
             _queue.value = null
             _queueCovers.value = emptyMap()
             _window.value = WindowExtras()
+            resetTogether()
             _notice.value = AppNotice("电脑端断开了这台设备，可在设置 → 我的电脑里重新连接")
         }
     }
@@ -602,6 +1024,178 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         PlaybackEngine.send(CommandMessage(type = "setLyricStyle", id = id))
     }
 
+    // ------------------------------------------------------------------ 一起听（1.11.0）
+
+    /** 加入房间：code 为 6 位房间号；password / message 可选（带密码或需要审核的房间）。 */
+    fun joinTogetherRoom(code: String, password: String? = null, message: String? = null) {
+        val trimmed = code.trim()
+        if (trimmed.isEmpty()) return
+        _togetherError.value = null
+        PlaybackEngine.send(
+            CommandMessage(
+                type = "together.join",
+                code = trimmed,
+                password = password?.trim()?.ifBlank { null },
+                message = message?.trim()?.ifBlank { null },
+            ),
+        )
+    }
+
+    /** 创建房间：maxMembers 超出 2..50 时交给电脑端用默认值。 */
+    fun createTogetherRoom(title: String, isPublic: Boolean = true, maxMembers: Int? = null) {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) return
+        _togetherError.value = null
+        PlaybackEngine.send(
+            CommandMessage(
+                type = "together.create",
+                title = trimmed,
+                isPublic = isPublic,
+                maxMembers = maxMembers?.takeIf { it in 2..50 },
+            ),
+        )
+    }
+
+    fun leaveTogetherRoom() {
+        _togetherError.value = null
+        PlaybackEngine.send(CommandMessage(type = "together.leave"))
+    }
+
+    fun sendTogetherChat(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        _togetherError.value = null
+        PlaybackEngine.send(CommandMessage(type = "together.chat", text = trimmed))
+    }
+
+    fun searchTogether(query: String, providerId: String? = null) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        _togetherError.value = null
+        PlaybackEngine.send(
+            CommandMessage(
+                type = "together.search",
+                query = trimmed,
+                providerId = providerId?.ifBlank { null },
+            ),
+        )
+    }
+
+    /** 把搜索结果里的一首加到房间队列：position = "end"（队尾）或 "next"（下一首）。 */
+    fun addTogetherSearchResult(searchId: String, index: Int, position: String = "end") {
+        if (searchId.isBlank()) return
+        _togetherError.value = null
+        PlaybackEngine.send(
+            CommandMessage(
+                type = "together.queueAdd",
+                searchId = searchId,
+                index = index,
+                position = JsonPrimitive(position),
+            ),
+        )
+    }
+
+    fun removeTogetherQueueItem(itemId: String) {
+        if (itemId.isBlank()) return
+        _togetherError.value = null
+        PlaybackEngine.send(CommandMessage(type = "together.queueRemove", itemId = itemId))
+    }
+
+    fun moveTogetherQueueItem(itemId: String, toIndex: Int) {
+        if (itemId.isBlank() || toIndex < 0) return
+        _togetherError.value = null
+        PlaybackEngine.send(CommandMessage(type = "together.queueMove", itemId = itemId, toIndex = toIndex))
+    }
+
+    fun playTogetherQueueItem(itemId: String) {
+        if (itemId.isBlank()) return
+        _togetherError.value = null
+        PlaybackEngine.send(CommandMessage(type = "together.queuePlay", itemId = itemId))
+    }
+
+    /** 切换某首歌的收藏状态：已在收藏里发 together.unfavorite，否则发 together.favorite。 */
+    fun toggleTogetherFavorite(song: TogetherSongDto) {
+        val key = song.songKey
+        if (key.isBlank()) return
+        _togetherError.value = null
+        val favorited = _togetherData.value.favorites.any { it.songKey == key || it.song.songKey == key }
+        if (favorited) {
+            PlaybackEngine.send(CommandMessage(type = "together.unfavorite", songKey = key))
+        } else {
+            PlaybackEngine.send(CommandMessage(type = "together.favorite", song = song))
+        }
+    }
+
+    /** 按 songKey 取消收藏（收藏列表里删一行用）。 */
+    fun unfavoriteTogether(songKey: String) {
+        if (songKey.isBlank()) return
+        _togetherError.value = null
+        PlaybackEngine.send(CommandMessage(type = "together.unfavorite", songKey = songKey))
+    }
+
+    /** 喜欢 / 取消喜欢房间当前这首（由电脑端按当前播放切换）。 */
+    fun likeTogetherCurrent() {
+        _togetherError.value = null
+        PlaybackEngine.send(CommandMessage(type = "together.like"))
+    }
+
+    /**
+     * 一起听播放控制：action 取 play/pause/seek/next/previous/loop/shuffle；
+     * seek 带 position（秒），loop 带 mode（off/all/one）。
+     */
+    fun playTogetherControl(action: String, position: Double? = null, mode: String? = null) {
+        if (action.isBlank()) return
+        _togetherError.value = null
+        PlaybackEngine.send(
+            CommandMessage(
+                type = "together.playback",
+                action = action,
+                position = position?.takeIf { it.isFinite() }?.let { JsonPrimitive(it.coerceAtLeast(0.0)) },
+                mode = mode?.ifBlank { null },
+            ),
+        )
+    }
+
+    /** 要当前这首（或指定歌）的歌词；电脑端分块回 together.lyrics，拼好后进 togetherLyrics。 */
+    fun requestTogetherLyrics(songKey: String? = null) {
+        val key = songKey?.trim()?.ifBlank { null }
+            ?: _togetherRoom.value?.playback?.song?.songKey?.ifBlank { null }
+            ?: return
+        requestTogetherLyricsInternal(key)
+    }
+
+    /** 「打开歌词」时的动作：当前歌曲还没有歌词时补拉一次（已在请求同一首就不打断分片）。 */
+    fun openTogetherLyrics() {
+        val key = _togetherRoom.value?.playback?.song?.songKey.orEmpty()
+        if (key.isBlank()) return
+        val current = _togetherLyrics.value
+        if (current != null && current.songKey == key && current.lines.isNotEmpty()) return
+        if (lyricsRequestedKey == key) return
+        requestTogetherLyrics(key)
+    }
+
+    /** 请求公开房间列表，电脑端回 together.publicRooms。 */
+    fun requestTogetherRooms() {
+        _togetherError.value = null
+        PlaybackEngine.send(CommandMessage(type = "together.rooms"))
+    }
+
+    fun clearTogetherError() {
+        _togetherError.value = null
+    }
+
+    private fun requestTogetherLyricsInternal(songKey: String) {
+        if (songKey.isBlank()) return
+        lyricsRequestedKey = songKey
+        synchronized(lyricsChunks) {
+            // 只显示当前歌曲的歌词：换歌/重拉时清掉旧分片，避免把上一首的残片拼进来。
+            lyricsChunks.clear()
+            lyricsChunkCounts.clear()
+        }
+        if (_togetherLyrics.value?.songKey == songKey) _togetherLyrics.value = null
+        PlaybackEngine.send(CommandMessage(type = "together.lyricsGet", songKey = songKey))
+    }
+
     /**
      * 回到前台：把状态对齐到电脑端现状。
      *
@@ -755,5 +1349,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         private const val QUEUE_PAGE_SIZE = 500
         /** 等一批队列的超时：旧模组不会回 queuePage，到点放开让用户再滑一次。 */
         private const val QUEUE_PAGE_TIMEOUT_MS = 4_000L
+        /** 一起听只保留最近这么多条聊天（与协议 MESSAGES_KEEP 一致）。 */
+        private const val TOGETHER_CHAT_KEEP = 200
     }
 }

@@ -58,6 +58,33 @@ final class RemoteSession: ObservableObject {
     /** 电脑端歌词样式列表 + 当前值（模组 1.7.0+）。 */
     @Published var lyricStyles: IncomingMessage?
 
+    // MARK: 一起听（模组 1.9.0+）
+    /** 电脑端当前是否在一间一起听房间里（`together.room.active`）。 */
+    @Published var togetherActive: Bool = false
+    @Published var togetherRoom: TogetherRoom?
+    @Published var togetherMembers: [TogetherMember] = []
+    @Published var togetherQueue: [TogetherQueueItem] = []
+    @Published var togetherFavorites: [TogetherFavorite] = []
+    /** 最近一次播放锚点（`together.room` / `together.playback.playback`）。 */
+    @Published var togetherPlayback: TogetherPlayback?
+    /** 最近一次播放 tick（`together.playback.tick`），每秒覆盖锚点进度。 */
+    @Published var togetherTick: TogetherTick?
+    @Published var togetherCanControl: Bool = false
+    @Published var togetherCanEditQueue: Bool = false
+    @Published var togetherMessages: [TogetherChatMessage] = []
+    @Published var togetherLyricsMeta: TogetherLyricsMeta?
+    /** 按 songKey 分片重组后的当前歌曲歌词。 */
+    @Published var togetherLyrics: [LyricLine] = []
+    @Published var togetherLyricsSongKey: String?
+    /** 最近一次一起听搜索应答。 */
+    @Published var togetherSearch: TogetherSearchData?
+    @Published var togetherPublicRooms: [TogetherPublicRoom]?
+    @Published var togetherError: TogetherErrorInfo?
+    /** 没打开一起听页时收到的聊天条数（首页/设置入口上的红点）。 */
+    @Published var togetherUnread: Int = 0
+    /** 一起听页是否在前台：为 false 时收到的聊天才计入未读。 */
+    @Published var togetherViewActive: Bool = false
+
     private(set) var server: ServerEntry?
     private var task: URLSessionWebSocketTask?
     private var ticker: Timer?
@@ -71,6 +98,16 @@ final class RemoteSession: ObservableObject {
     private var reconnectItem: DispatchWorkItem?
     private let http = URLSession.shared
     private let decoder = JSONDecoder()
+
+    // 一起听：本地插值基准时间（用收到帧的本机时钟，不要求手机和电脑时钟一致）
+    private var togetherPlaybackReceivedAt: Date = .distantPast
+    private var togetherTickReceivedAt: Date = .distantPast
+    /** 分片歌词缓存：songKey -> (chunkIndex -> lines)。 */
+    private var togetherLyricsChunks: [String: [Int: [LyricLine]]] = [:]
+    /** 每首歌在收的分片总数：chunkCount 变了说明重新分片，先丢掉旧的半截。 */
+    private var togetherLyricsChunkTotals: [String: Int] = [:]
+    /** 最近一次请求歌词的 songKey（用于丢弃迟到的旧歌分片）。 */
+    private var togetherLyricsRequestedKey: String = ""
 
     // MARK: 连接
 
@@ -156,6 +193,8 @@ final class RemoteSession: ObservableObject {
         queueCovers = [:]
         omni = nil
         lyricStyles = nil
+        // 一起听也清掉：重连后电脑端会在新连接上重新推 together.room（不在房间则 active:false）。
+        resetTogetherState()
     }
 
     /** 断线重连：3 秒后回连同一台，直到用户切走或被撤销。 */
@@ -271,6 +310,58 @@ final class RemoteSession: ObservableObject {
             if let accent = Self.parseCSSColor(message.accent) {
                 accentColor = accent
             }
+        // MARK: 一起听（模组 1.9.0+）
+        case "together.room":
+            applyTogetherRoom(message)
+        case "together.playback":
+            applyTogetherPlayback(message)
+        case "together.queue":
+            togetherQueue = message.queue ?? []
+        case "together.favorites":
+            togetherFavorites = message.favorites ?? []
+        case "together.chat":
+            // `message` 是聊天对象；与 together.error 的字符串 message 同名，按帧单独解。
+            if let envelope = try? decoder.decode(TogetherChatEnvelope.self, from: data),
+               let chat = envelope.message {
+                appendTogetherChat(chat)
+            }
+        case "together.chatHistory":
+            let history = message.messages ?? []
+            togetherMessages = history.count > 200 ? Array(history.suffix(200)) : history
+            if togetherViewActive { togetherUnread = 0 }
+        case "together.chatClear":
+            togetherMessages = []
+        case "together.lyrics":
+            applyTogetherLyrics(message)
+        case "together.search":
+            togetherSearch = TogetherSearchData(
+                searchId: message.searchId,
+                query: message.query,
+                providers: message.providers,
+                results: message.results,
+                error: message.error
+            )
+        case "together.publicRooms":
+            togetherPublicRooms = message.rooms ?? []
+        case "together.error":
+            let detail = (try? decoder.decode(TogetherErrorEnvelope.self, from: data))?.message
+            let code = message.error ?? "error"
+            if code == "lyrics-not-found" {
+                // 歌词找不到不弹全局错误：给请求的那首歌记一份空歌词，界面显示「没有同步歌词」。
+                let key = togetherLyricsRequestedKey
+                if !key.isEmpty {
+                    togetherLyricsChunks.removeValue(forKey: key)
+                    togetherLyricsChunkTotals.removeValue(forKey: key)
+                    togetherLyricsSongKey = key
+                    togetherLyrics = []
+                }
+            } else {
+                togetherError = TogetherErrorInfo(
+                    code: code,
+                    message: detail,
+                    requestId: message.requestId
+                )
+            }
         case "revoked":
             wasRevoked = true
             disconnect()
@@ -280,6 +371,244 @@ final class RemoteSession: ObservableObject {
             disconnect()
         default:
             break
+        }
+    }
+
+    // MARK: 一起听状态处理
+
+    /** 整份房间快照（`together.room`）：字段全量覆盖，active:false 时清空房间状态。 */
+    private func applyTogetherRoom(_ message: IncomingMessage) {
+        let active = message.active ?? (message.room != nil)
+        guard active else {
+            clearTogetherRoomState()
+            return
+        }
+        let now = Date()
+        let previousRoomId = togetherRoom?.id
+        let changed = message.room != nil && message.room?.id != previousRoomId
+        togetherActive = true
+        if let room = message.room { togetherRoom = room }
+        togetherMembers = message.members ?? []
+        togetherQueue = message.queue ?? []
+        togetherFavorites = message.favorites ?? []
+        // JES 的 together.room 带的是电脑端缓存的上一帧锚点，实时进度在 room.tick 里：
+        // 同一锚点（seq / 歌曲 / 状态都没变）时绝不能拿它覆盖，否则每次房间帧进度都会跳回去。
+        if let playback = message.playback {
+            if changed || shouldAdoptTogetherPlayback(playback) {
+                togetherPlayback = playback
+                togetherPlaybackReceivedAt = now
+                togetherTick = nil
+                togetherTickReceivedAt = .distantPast
+            }
+        } else if changed || togetherPlayback != nil || togetherTick != nil {
+            togetherPlayback = nil
+            togetherPlaybackReceivedAt = .distantPast
+            togetherTick = nil
+            togetherTickReceivedAt = .distantPast
+        }
+        togetherCanControl = message.canControl ?? false
+        togetherCanEditQueue = message.canEditQueue ?? false
+        let snapshotMessages = message.messages ?? []
+        togetherMessages = snapshotMessages.count > 200
+            ? Array(snapshotMessages.suffix(200))
+            : snapshotMessages
+        togetherLyricsMeta = message.lyricsMeta
+        if changed {
+            // 换房间：上一个房间的歌词/搜索/错误/未读都不能带过来。
+            togetherLyrics = []
+            togetherLyricsSongKey = nil
+            togetherLyricsRequestedKey = ""
+            togetherLyricsChunks.removeAll()
+            togetherLyricsChunkTotals.removeAll()
+            togetherSearch = nil
+            togetherError = nil
+            togetherUnread = 0
+        }
+    }
+
+    /**
+     * 房间快照里的播放锚点要不要覆盖当前锚点。
+     *
+     * 同一 seq / 歌曲 / 状态时保留现有锚点与 tick（以及本地插值基准时间）。seq 两边都有时
+     * 还要挡掉 seq 更小的乱序旧锚点；缺 seq 时退回比较 songKey 与 state。
+     */
+    private func shouldAdoptTogetherPlayback(_ incoming: TogetherPlayback) -> Bool {
+        guard let current = togetherPlayback else { return true }
+        if let incomingSeq = incoming.seq, let currentSeq = current.seq {
+            if incomingSeq < currentSeq { return false }
+            if incomingSeq > currentSeq { return true }
+        }
+        let incomingKey = incoming.song?.songKey ?? ""
+        let currentKey = current.song?.songKey ?? ""
+        if incomingKey != currentKey { return true }
+        let incomingState = incoming.state ?? "stopped"
+        let currentState = current.state ?? "stopped"
+        return incomingState != currentState
+    }
+
+    /** `together.playback`：要么带新锚点（可带 tick），要么只带每秒 tick。 */
+    private func applyTogetherPlayback(_ message: IncomingMessage) {
+        let now = Date()
+        if let playback = message.playback {
+            togetherPlayback = playback
+            togetherPlaybackReceivedAt = now
+            togetherTick = message.tick
+            togetherTickReceivedAt = message.tick != nil ? now : .distantPast
+            return
+        }
+        guard let tick = message.tick else { return }
+        // 乱序帧：比当前锚点旧的 tick 直接丢（seq 为 0 视为未填）。
+        if let anchorSeq = togetherPlayback?.seq, let tickSeq = tick.seq, tickSeq > 0, tickSeq < anchorSeq {
+            return
+        }
+        togetherTick = tick
+        togetherTickReceivedAt = now
+    }
+
+    private func appendTogetherChat(_ chat: TogetherChatMessage) {
+        if !chat.id.isEmpty && togetherMessages.contains(where: { $0.id == chat.id }) { return }
+        togetherMessages.append(chat)
+        if togetherMessages.count > 200 {
+            togetherMessages.removeFirst(togetherMessages.count - 200)
+        }
+        if !chat.isSystem && !togetherViewActive {
+            togetherUnread += 1
+        }
+    }
+
+    /**
+     * `together.lyrics` 分片重组：按 songKey 收齐 chunkIndex 0..<chunkCount 后拼成整份歌词。
+     * 缺少 chunkIndex/chunkCount 的帧（或 chunkCount <= 1）按整份直接应用。
+     */
+    private func applyTogetherLyrics(_ message: IncomingMessage) {
+        let key = message.songKey ?? ""
+        let lines = message.lines ?? []
+        // 没有 songKey 的分块无法归到某首歌：Android 端同样忽略。
+        guard !key.isEmpty else { return }
+        let total = max(message.chunkCount ?? 1, 1)
+        let index = message.chunkIndex ?? 0
+        let wanted = togetherLyricsRequestedKey == key
+            || togetherLyricsRequestedKey.isEmpty
+            || togetherCurrentSongKey == key
+        if total <= 1 {
+            togetherLyricsChunks.removeValue(forKey: key)
+            togetherLyricsChunkTotals.removeValue(forKey: key)
+            guard wanted else { return }
+            togetherLyricsSongKey = key
+            togetherLyrics = lines
+            return
+        }
+        guard index >= 0, index < total else { return }
+        // 同一首歌的分片总数变了（歌词更新或重新分片）：丢掉旧的半截，避免两套分片混拼。
+        if let storedTotal = togetherLyricsChunkTotals[key], storedTotal != total {
+            togetherLyricsChunks.removeValue(forKey: key)
+        }
+        togetherLyricsChunkTotals[key] = total
+        var chunks = togetherLyricsChunks[key] ?? [:]
+        chunks[index] = lines
+        togetherLyricsChunks[key] = chunks
+        guard chunks.count >= total else { return }
+        togetherLyricsChunks.removeValue(forKey: key)
+        togetherLyricsChunkTotals.removeValue(forKey: key)
+        guard wanted else { return }
+        var combined: [LyricLine] = []
+        for chunkIndex in 0..<total {
+            combined.append(contentsOf: chunks[chunkIndex] ?? [])
+        }
+        togetherLyricsSongKey = key
+        togetherLyrics = combined
+    }
+
+    /** 清掉房间内状态（离开 / 电脑端不在房间）。保留公开房间列表与错误提示。 */
+    private func clearTogetherRoomState() {
+        togetherActive = false
+        togetherRoom = nil
+        togetherMembers = []
+        togetherQueue = []
+        togetherFavorites = []
+        togetherPlayback = nil
+        togetherTick = nil
+        togetherPlaybackReceivedAt = .distantPast
+        togetherTickReceivedAt = .distantPast
+        togetherCanControl = false
+        togetherCanEditQueue = false
+        togetherMessages = []
+        togetherLyricsMeta = nil
+        togetherLyrics = []
+        togetherLyricsSongKey = nil
+        togetherLyricsRequestedKey = ""
+        togetherLyricsChunks.removeAll()
+        togetherLyricsChunkTotals.removeAll()
+        togetherSearch = nil
+        togetherUnread = 0
+    }
+
+    /** 断开 / 重连 / 撤销时清掉全部一起听状态（含公开房间与错误）。 */
+    private func resetTogetherState() {
+        clearTogetherRoomState()
+        togetherPublicRooms = nil
+        togetherError = nil
+    }
+
+    // MARK: 一起听状态查询（界面用）
+
+    var togetherCurrentSong: TogetherSong? { togetherPlayback?.song }
+    var togetherCurrentSongKey: String { togetherPlayback?.song?.songKey ?? "" }
+
+    /** 不旧于当前锚点的 tick；锚点更新后旧 tick 自动失效（seq 为 0 视为未填）。 */
+    private var activeTogetherTick: TogetherTick? {
+        guard let tick = togetherTick else { return nil }
+        if let anchorSeq = togetherPlayback?.seq, let tickSeq = tick.seq, tickSeq > 0, tickSeq < anchorSeq {
+            return nil
+        }
+        return tick
+    }
+
+    var togetherState: String {
+        if let tick = activeTogetherTick, let state = tick.state { return state }
+        return togetherPlayback?.state ?? "stopped"
+    }
+
+    var togetherDuration: Double {
+        if let tick = activeTogetherTick, let duration = tick.duration, duration > 0 { return duration }
+        if let duration = togetherPlayback?.duration, duration > 0 { return duration }
+        return 0
+    }
+
+    var togetherLoopMode: String {
+        if let tick = activeTogetherTick, let mode = tick.loopMode { return mode }
+        return togetherPlayback?.loopMode ?? "off"
+    }
+
+    /**
+     * 一起听当前播放位置（秒）：以最近一帧锚点 / tick 为基准，播放中用本机时钟补帧。
+     * 用「收到帧的时刻」而不是帧里的 serverTime 作基准：手机和电脑时钟可能不一致。
+     */
+    func togetherCurrentPosition(now: Date = Date()) -> Double {
+        let state = togetherState
+        let duration = togetherDuration
+        var base: Double
+        var elapsed: TimeInterval
+        if let tick = activeTogetherTick {
+            base = tick.position ?? togetherPlayback?.position ?? 0
+            elapsed = now.timeIntervalSince(togetherTickReceivedAt)
+        } else if let playback = togetherPlayback {
+            base = playback.position ?? 0
+            elapsed = now.timeIntervalSince(togetherPlaybackReceivedAt)
+        } else {
+            return 0
+        }
+        if state == "playing" {
+            base += max(0, elapsed)
+        }
+        base = max(0, base)
+        if duration > 0 && base > duration { base = duration }
+        return base
+    }
+
+    func togetherIsFavorite(_ songKey: String) -> Bool {
+        !songKey.isEmpty && togetherFavorites.contains {
+            $0.songKey == songKey || $0.song?.songKey == songKey
         }
     }
 
@@ -332,6 +661,128 @@ final class RemoteSession: ObservableObject {
         guard JSONSerialization.isValidJSONObject(command.payload),
               let data = try? JSONSerialization.data(withJSONObject: command.payload) else { return }
         task.send(.string(String(data: data, encoding: .utf8) ?? "")) { _ in }
+    }
+
+    // MARK: 一起听命令
+
+    func joinTogether(code: String, password: String?, message: String?) {
+        let trimmedCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedCode.isEmpty else { return }
+        let trimmedPassword = password?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedMessage = message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        togetherError = nil
+        send(.togetherJoin(
+            code: trimmedCode,
+            password: (trimmedPassword?.isEmpty == false) ? trimmedPassword : nil,
+            message: (trimmedMessage?.isEmpty == false) ? trimmedMessage : nil
+        ))
+    }
+
+    func createTogether(title: String, isPublic: Bool, maxMembers: Int) {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return }
+        togetherError = nil
+        send(.togetherCreate(title: trimmedTitle, isPublic: isPublic, maxMembers: maxMembers))
+    }
+
+    func leaveTogether() {
+        togetherError = nil
+        send(.togetherLeave)
+    }
+
+    func sendTogetherChat(text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        togetherError = nil
+        send(.togetherChat(text: trimmed))
+    }
+
+    func searchTogether(query: String, providerId: String?) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        togetherError = nil
+        send(.togetherSearch(query: trimmed, providerId: providerId))
+    }
+
+    func togetherAddToQueue(searchId: String, index: Int, position: String) {
+        guard !searchId.isEmpty else { return }
+        togetherError = nil
+        send(.togetherQueueAdd(searchId: searchId, index: index, position: position))
+    }
+
+    func togetherRemoveQueueItem(itemId: String) {
+        guard !itemId.isEmpty else { return }
+        togetherError = nil
+        send(.togetherQueueRemove(itemId: itemId))
+    }
+
+    func togetherMoveQueueItem(itemId: String, toIndex: Int) {
+        guard !itemId.isEmpty, toIndex >= 0 else { return }
+        togetherError = nil
+        send(.togetherQueueMove(itemId: itemId, toIndex: toIndex))
+    }
+
+    func togetherPlayQueueItem(itemId: String) {
+        guard !itemId.isEmpty else { return }
+        togetherError = nil
+        send(.togetherQueuePlay(itemId: itemId))
+    }
+
+    func favoriteTogether(song: TogetherSong) {
+        guard !song.songKey.isEmpty else { return }
+        togetherError = nil
+        send(.togetherFavorite(song: song))
+    }
+
+    func unfavoriteTogether(songKey: String) {
+        guard !songKey.isEmpty else { return }
+        togetherError = nil
+        send(.togetherUnfavorite(songKey: songKey))
+    }
+
+    /// 切换当前播放歌曲的收藏状态（服务端 `together.like` 语义）。
+    func likeTogetherCurrent() {
+        togetherError = nil
+        send(.togetherLike)
+    }
+
+    func controlTogetherPlayback(action: String, position: Double?, mode: String?) {
+        togetherError = nil
+        send(.togetherPlayback(action: action, position: position, mode: mode))
+    }
+
+    func seekTogether(to seconds: Double) {
+        let clamped = max(0, seconds)
+        togetherError = nil
+        send(.togetherPlayback(action: "seek", position: clamped, mode: nil))
+    }
+
+    /// 向电脑端要当前歌曲的同步歌词；先清掉旧歌的分片缓存。
+    func requestTogetherLyrics(songKey: String) {
+        let key = songKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        if togetherError?.code == "lyrics-not-found" { togetherError = nil }
+        togetherLyricsRequestedKey = key
+        if togetherLyricsSongKey != key || togetherLyrics.isEmpty {
+            togetherLyrics = []
+            togetherLyricsSongKey = nil
+        }
+        togetherLyricsChunks.removeAll()
+        togetherLyricsChunkTotals.removeAll()
+        send(.togetherLyricsGet(songKey: key))
+    }
+
+    /// 拉公开房间列表（应答是 `together.publicRooms`）。
+    func requestTogetherRooms() {
+        send(.togetherRooms)
+    }
+
+    func clearTogetherError() {
+        togetherError = nil
+    }
+
+    func markTogetherChatRead() {
+        togetherUnread = 0
     }
 
     // MARK: HTTP

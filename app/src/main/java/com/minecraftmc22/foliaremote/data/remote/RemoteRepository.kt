@@ -17,7 +17,6 @@ import com.minecraftmc22.foliaremote.data.protocol.parseServerEvent
 import com.minecraftmc22.foliaremote.data.protocol.parseStateMessage
 import com.minecraftmc22.foliaremote.session.ConnectionLog
 import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -333,7 +332,7 @@ class RemoteRepository(
             // WS 存在不代表还能写：已经关闭/正在关闭时 send 会返回 false，这时退回 HTTP。
             val sent = webSocket?.send(text) ?: false
             if (sent) return@launch
-            val body = RemoteJson.encodeToString(command).toRequestBody("application/json".toMediaType())
+            val body = encodeCommand(command).toRequestBody("application/json".toMediaType())
             val request = Request.Builder()
                 .url("$baseUrl/api/command?token=$token")
                 .post(body)
