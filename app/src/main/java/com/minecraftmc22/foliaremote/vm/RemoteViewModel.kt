@@ -8,6 +8,7 @@ import com.minecraftmc22.foliaremote.data.discovery.DiscoveredComputer
 import com.minecraftmc22.foliaremote.data.discovery.LanDiscovery
 import com.minecraftmc22.foliaremote.data.local.AppSettings
 import com.minecraftmc22.foliaremote.data.local.AppStorage
+import com.minecraftmc22.foliaremote.data.local.StorageUsage
 import com.minecraftmc22.foliaremote.data.local.ServerEntry
 import com.minecraftmc22.foliaremote.data.local.SettingsStore
 import com.minecraftmc22.foliaremote.data.protocol.CommandMessage
@@ -239,8 +240,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
     val notice: StateFlow<AppNotice?> = _notice.asStateFlow()
 
     /** 设置 → 存储：最近一次统计的三类可清理占用；null 表示还没统计过。 */
-    private val _storage = MutableStateFlow<AppStorage.StorageUsage?>(null)
-    val storage: StateFlow<AppStorage.StorageUsage?> = _storage.asStateFlow()
+    private val _storage = MutableStateFlow<StorageUsage?>(null)
+    val storage: StateFlow<StorageUsage?> = _storage.asStateFlow()
 
     /** 窗口穿透/置顶：本机 UI 状态，真值以电脑端回推为准。 */
     private data class WindowExtras(
