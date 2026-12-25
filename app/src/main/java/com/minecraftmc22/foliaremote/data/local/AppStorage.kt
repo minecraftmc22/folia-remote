@@ -41,9 +41,10 @@ object AppStorage {
     /** 统计三类占用；Coil 还没建过磁盘缓存或目录读不了时对应项是 0。 */
     suspend fun usage(context: Context): StorageUsage = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
-        // 目录问 Coil 要（不猜 API 细节）；万一拿不到就退回它的默认路径 cacheDir/image_cache。
+        // 目录问 Coil 要（不猜 API 细节）；Coil 的 diskCache.directory 是 okio Path，转成 File 统一处理。
+        // 万一拿不到就退回它的默认路径 cacheDir/image_cache。
         val imageDir = runCatching { appContext.imageLoader.diskCache?.directory }
-            .getOrNull() ?: File(appContext.cacheDir, "image_cache")
+            .getOrNull()?.let { File(it.toString()) } ?: File(appContext.cacheDir, "image_cache")
         StorageUsage(
             imageCache = sizeOf(imageDir),
             updates = sizeOf(File(appContext.cacheDir, UpdateChecker.DOWNLOAD_DIR)),
